@@ -54,6 +54,8 @@ The assistant accesses private data only through server-side tools scoped to the
 
 The assistant does not retain conversation history between messages. Natural-language messages and any financial data requested through tools are sent to Groq to generate a response; review Groq's current privacy and data-retention terms before enabling this integration with real financial data.
 
+For linked text messages, Monetra also requests WhatsApp's native typing indicator before processing the reply. The indicator is dismissed when the reply is sent or after WhatsApp's 25-second limit. This request also marks the inbound message as read. If the indicator request fails, Monetra logs the status and continues processing the reply.
+
 ## Meta Developers setup
 
 1. Create a Meta app with the business use case and add the WhatsApp product. Start with the test business phone number and add your WhatsApp account as a permitted test recipient.

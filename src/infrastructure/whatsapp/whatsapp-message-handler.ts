@@ -28,7 +28,11 @@ import {
   getWhatsAppTransactionOptions,
   linkWhatsAppConnection,
 } from "@/infrastructure/database/repositories/whatsapp-repository";
-import { sendWhatsAppText } from "@/infrastructure/whatsapp/whatsapp-cloud-api";
+import {
+  sendWhatsAppText,
+  sendWhatsAppTypingIndicator,
+  WhatsAppApiError,
+} from "@/infrastructure/whatsapp/whatsapp-cloud-api";
 import {
   answerWithGroqAgent,
   GroqAgentError,
@@ -1202,6 +1206,15 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
       "Saat ini bot hanya menerima pesan teks. Kirim bantuan untuk melihat format perintah.",
     );
     return;
+  }
+
+  try {
+    await sendWhatsAppTypingIndicator(message.id);
+  } catch (error) {
+    console.warn("WhatsApp typing indicator failed; continuing to reply.", {
+      status: error instanceof WhatsAppApiError ? error.status : undefined,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
   }
 
   const reply = await handleLinkedCommand(
