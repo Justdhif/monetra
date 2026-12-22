@@ -3,6 +3,7 @@ import {
   check,
   foreignKey,
   index,
+  jsonb,
   numeric,
   pgTable,
   text,
@@ -13,6 +14,84 @@ import {
 } from "drizzle-orm/pg-core";
 import { categories } from "./category.schema";
 import { financialAccounts } from "./financial_account.schema";
+
+export type WhatsAppTransactionInput = {
+  type: "income" | "expense" | "transfer" | "adjustment";
+  amount: string;
+  accountId: string;
+  destinationAccountId?: string;
+  categoryId?: string;
+  adjustmentDirection?: "increase" | "decrease";
+  description?: string;
+  occurredAt: string;
+};
+
+export type WhatsAppTransactionPreview = {
+  type: WhatsAppTransactionInput["type"];
+  amount: string;
+  currency: string;
+  accountName: string;
+  destinationAccountName?: string;
+  categoryName?: string;
+  adjustmentDirection?: "increase" | "decrease";
+  description?: string;
+  occurredAt: string;
+  attachmentCount?: number;
+};
+
+export type WhatsAppBudgetInput = {
+  categoryId: string;
+  name: string;
+  amount: string;
+  currency: string;
+  periodStart: string;
+  periodEnd: string;
+};
+
+export type WhatsAppBudgetPreview = WhatsAppBudgetInput & {
+  categoryName: string;
+  used?: string;
+  remaining?: string;
+  status?: string;
+};
+
+export type WhatsAppPendingActionPayload =
+  | {
+      kind: "transaction-create";
+      recordId: string;
+      input: WhatsAppTransactionInput;
+      after: WhatsAppTransactionPreview;
+    }
+  | {
+      kind: "transaction-update";
+      transactionId: string;
+      input: WhatsAppTransactionInput;
+      before: WhatsAppTransactionPreview;
+      after: WhatsAppTransactionPreview;
+    }
+  | {
+      kind: "transaction-delete";
+      transactionId: string;
+      before: WhatsAppTransactionPreview;
+    }
+  | {
+      kind: "budget-create";
+      recordId: string;
+      input: WhatsAppBudgetInput;
+      after: WhatsAppBudgetPreview;
+    }
+  | {
+      kind: "budget-update";
+      budgetId: string;
+      input: WhatsAppBudgetInput;
+      before: WhatsAppBudgetPreview;
+      after: WhatsAppBudgetPreview;
+    }
+  | {
+      kind: "budget-delete";
+      budgetId: string;
+      before: WhatsAppBudgetPreview;
+    };
 
 export const whatsappConnections = pgTable(
   "whatsapp_connections",
@@ -109,6 +188,61 @@ export const whatsappPendingTransactions = pgTable(
   ],
 );
 
+export const whatsappPendingActions = pgTable(
+  "whatsapp_pending_actions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id").notNull(),
+    senderId: text("sender_id").notNull(),
+    sourceMessageId: text("source_message_id").notNull(),
+    confirmationMessageId: text("confirmation_message_id"),
+    confirmationCodeHash: text("confirmation_code_hash").notNull(),
+    actionType: text("action_type").notNull(),
+    payload: jsonb("payload").$type<WhatsAppPendingActionPayload>().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    status: text("status").notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("whatsapp_pending_actions_source_message_unique").on(
+      table.sourceMessageId,
+    ),
+    unique("whatsapp_pending_actions_confirmation_message_unique").on(
+      table.confirmationMessageId,
+    ),
+    unique("whatsapp_pending_actions_confirmation_code_unique").on(
+      table.confirmationCodeHash,
+    ),
+    check(
+      "whatsapp_pending_actions_type_check",
+      sql`${table.actionType} IN (
+        'transaction-create',
+        'transaction-update',
+        'transaction-delete',
+        'budget-create',
+        'budget-update',
+        'budget-delete'
+      )`,
+    ),
+    check(
+      "whatsapp_pending_actions_status_check",
+      sql`${table.status} IN ('pending', 'confirmed', 'cancelled', 'expired')`,
+    ),
+    index("whatsapp_pending_actions_sender_status_idx").on(
+      table.senderId,
+      table.status,
+      table.expiresAt,
+    ),
+    index("whatsapp_pending_actions_user_created_idx").on(
+      table.userId,
+      table.createdAt,
+    ),
+  ],
+);
+
 export type WhatsAppConnection = typeof whatsappConnections.$inferSelect;
 export type WhatsAppPendingTransaction =
   typeof whatsappPendingTransactions.$inferSelect;
+export type WhatsAppPendingAction = typeof whatsappPendingActions.$inferSelect;

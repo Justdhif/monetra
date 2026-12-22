@@ -2,13 +2,20 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/infrastructure/database/client";
 import { categories } from "@/infrastructure/database/schema/category.schema";
 import { financialAccounts } from "@/infrastructure/database/schema/financial_account.schema";
 import {
+  transactionAttachments,
+} from "@/infrastructure/database/schema/transaction_attachment.schema";
+import { transactions } from "@/infrastructure/database/schema/transaction.schema";
+import {
   whatsappConnections,
   whatsappLinkCodes,
+  whatsappPendingActions,
   whatsappPendingTransactions,
+  type WhatsAppPendingActionPayload,
 } from "@/infrastructure/database/schema/whatsapp.schema";
 import {
   FinanceInputError,
@@ -118,6 +125,150 @@ export async function getWhatsAppConnectionBySender(waId: string) {
     .limit(1);
 
   return connection ?? null;
+}
+
+export async function findWhatsAppTransactionsByReference(
+  userId: string,
+  reference: string,
+) {
+  const compactReference = reference.replaceAll("-", "").toLowerCase();
+  if (!/^[a-f0-9]{8,32}$/.test(compactReference)) {
+    return [];
+  }
+
+  const destinationAccounts = alias(financialAccounts, "destination_account");
+  return db
+    .select({
+      id: transactions.id,
+      type: transactions.type,
+      amount: transactions.amount,
+      description: transactions.description,
+      occurredAt: transactions.occurredAt,
+      accountId: transactions.accountId,
+      accountName: financialAccounts.name,
+      currency: financialAccounts.currency,
+      destinationAccountId: transactions.destinationAccountId,
+      destinationAccountName: destinationAccounts.name,
+      categoryId: transactions.categoryId,
+      categoryName: categories.name,
+      adjustmentDirection: transactions.adjustmentDirection,
+      attachmentCount: sql<number>`(
+        SELECT count(*)::int
+        FROM ${transactionAttachments}
+        WHERE ${transactionAttachments.userId} = ${transactions.userId}
+          AND ${transactionAttachments.transactionId} = ${transactions.id}
+      )`,
+    })
+    .from(transactions)
+    .innerJoin(
+      financialAccounts,
+      and(
+        eq(financialAccounts.userId, transactions.userId),
+        eq(financialAccounts.id, transactions.accountId),
+      ),
+    )
+    .leftJoin(
+      destinationAccounts,
+      and(
+        eq(destinationAccounts.userId, transactions.userId),
+        eq(destinationAccounts.id, transactions.destinationAccountId),
+      ),
+    )
+    .leftJoin(
+      categories,
+      and(
+        eq(categories.userId, transactions.userId),
+        eq(categories.id, transactions.categoryId),
+      ),
+    )
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        sql`replace(${transactions.id}::text, '-', '') LIKE ${`${compactReference}%`}`,
+      ),
+    )
+    .limit(2);
+}
+
+export async function getWhatsAppPendingActionBySource(
+  userId: string,
+  senderId: string,
+  sourceMessageId: string,
+) {
+  const [pending] = await db
+    .select({
+      action: whatsappPendingActions.payload,
+      status: whatsappPendingActions.status,
+      expiresAt: whatsappPendingActions.expiresAt,
+    })
+    .from(whatsappPendingActions)
+    .where(
+      and(
+        eq(whatsappPendingActions.userId, userId),
+        eq(whatsappPendingActions.senderId, senderId),
+        eq(whatsappPendingActions.sourceMessageId, sourceMessageId),
+      ),
+    )
+    .limit(1);
+
+  return pending ?? null;
+}
+
+export async function createWhatsAppPendingAction(
+  userId: string,
+  senderId: string,
+  sourceMessageId: string,
+  confirmationCode: string,
+  action: WhatsAppPendingActionPayload,
+) {
+  const expiresAt = new Date(Date.now() + CONFIRMATION_CODE_TTL_MS);
+  await db
+    .update(whatsappPendingActions)
+    .set({ status: "expired" })
+    .where(
+      and(
+        eq(whatsappPendingActions.senderId, senderId),
+        eq(whatsappPendingActions.status, "pending"),
+        lt(whatsappPendingActions.expiresAt, new Date()),
+      ),
+    );
+
+  const [created] = await db
+    .insert(whatsappPendingActions)
+    .values({
+      userId,
+      senderId,
+      sourceMessageId,
+      confirmationCodeHash: hashWhatsAppToken(confirmationCode),
+      actionType: action.kind,
+      payload: action,
+      expiresAt,
+    })
+    .onConflictDoNothing({
+      target: whatsappPendingActions.sourceMessageId,
+    })
+    .returning({ id: whatsappPendingActions.id });
+
+  if (created) {
+    return { action, status: "created" as const };
+  }
+
+  const existing = await getWhatsAppPendingActionBySource(
+    userId,
+    senderId,
+    sourceMessageId,
+  );
+  if (!existing) {
+    return { action, status: "expired" as const };
+  }
+
+  if (existing.status === "confirmed") {
+    return { action: existing.action, status: "confirmed" as const };
+  }
+
+  return existing.status === "pending" && existing.expiresAt > new Date()
+    ? { action: existing.action, status: "pending" as const }
+    : { action: existing.action, status: "expired" as const };
 }
 
 export async function getWhatsAppPendingTransactionBySource(
@@ -414,4 +565,390 @@ export async function getWhatsAppProfileTimezone(userId: string) {
 
   const timezone = result.rows[0]?.timezone;
   return typeof timezone === "string" ? timezone : "Asia/Jakarta";
+}
+
+export async function cancelWhatsAppPendingAction(
+  senderId: string,
+  code: string,
+): Promise<"cancelled" | "already-confirmed" | "invalid" | "not-found"> {
+  const confirmationCodeHash = hashWhatsAppToken(code);
+  const [cancelled] = await db
+    .update(whatsappPendingActions)
+    .set({ status: "cancelled" })
+    .where(
+      and(
+        eq(whatsappPendingActions.senderId, senderId),
+        eq(whatsappPendingActions.confirmationCodeHash, confirmationCodeHash),
+        eq(whatsappPendingActions.status, "pending"),
+        gt(whatsappPendingActions.expiresAt, new Date()),
+      ),
+    )
+    .returning({ id: whatsappPendingActions.id });
+
+  if (cancelled) {
+    return "cancelled";
+  }
+
+  const [existing] = await db
+    .select({ status: whatsappPendingActions.status })
+    .from(whatsappPendingActions)
+    .where(
+      and(
+        eq(whatsappPendingActions.senderId, senderId),
+        eq(whatsappPendingActions.confirmationCodeHash, confirmationCodeHash),
+      ),
+    )
+    .limit(1);
+
+  if (!existing) {
+    return "not-found";
+  }
+  return existing.status === "confirmed" ? "already-confirmed" : "invalid";
+}
+
+async function executeWhatsAppPendingAction(
+  pendingId: string,
+  senderId: string,
+  confirmationMessageId: string,
+  action: WhatsAppPendingActionPayload,
+) {
+  const candidate = sql`
+    candidate AS MATERIALIZED (
+      SELECT id, user_id, action_type, payload
+      FROM whatsapp_pending_actions
+      WHERE id = ${pendingId}
+        AND sender_id = ${senderId}
+        AND status = 'pending'
+        AND expires_at > now()
+      FOR UPDATE
+    )
+  `;
+
+  if (action.kind === "transaction-create") {
+    return db.execute(sql`
+      WITH ${candidate},
+      mutation AS (
+        INSERT INTO transactions (
+          id, user_id, account_id, destination_account_id, category_id,
+          type, amount, adjustment_direction, description, occurred_at
+        )
+        SELECT
+          (c.payload->>'recordId')::uuid,
+          c.user_id,
+          (c.payload->'input'->>'accountId')::uuid,
+          NULLIF(c.payload->'input'->>'destinationAccountId', '')::uuid,
+          NULLIF(c.payload->'input'->>'categoryId', '')::uuid,
+          c.payload->'input'->>'type',
+          (c.payload->'input'->>'amount')::numeric,
+          NULLIF(c.payload->'input'->>'adjustmentDirection', ''),
+          NULLIF(c.payload->'input'->>'description', ''),
+          (c.payload->'input'->>'occurredAt')::timestamptz
+        FROM candidate c
+        WHERE c.action_type = 'transaction-create'
+          AND EXISTS (
+            SELECT 1
+            FROM financial_accounts source
+            WHERE source.user_id = c.user_id
+              AND source.id = (c.payload->'input'->>'accountId')::uuid
+              AND source.is_archived = false
+          )
+          AND (
+            c.payload->'input'->>'type' NOT IN ('income', 'expense')
+            OR EXISTS (
+              SELECT 1
+              FROM categories category
+              WHERE category.user_id = c.user_id
+                AND category.id = (c.payload->'input'->>'categoryId')::uuid
+                AND category.type = c.payload->'input'->>'type'
+                AND category.is_archived = false
+            )
+          )
+          AND (
+            c.payload->'input'->>'type' <> 'transfer'
+            OR EXISTS (
+              SELECT 1
+              FROM financial_accounts source
+              JOIN financial_accounts destination
+                ON destination.user_id = source.user_id
+              WHERE source.user_id = c.user_id
+                AND source.id = (c.payload->'input'->>'accountId')::uuid
+                AND destination.id = (c.payload->'input'->>'destinationAccountId')::uuid
+                AND source.id <> destination.id
+                AND source.is_archived = false
+                AND destination.is_archived = false
+                AND source.currency = destination.currency
+            )
+          )
+        RETURNING id::text AS target_id
+      ),
+      completed AS (
+        UPDATE whatsapp_pending_actions pending
+        SET status = 'confirmed',
+            confirmation_message_id = ${confirmationMessageId}
+        FROM candidate c, mutation
+        WHERE pending.id = c.id
+        RETURNING pending.id
+      )
+      SELECT id FROM completed
+    `);
+  }
+
+  if (action.kind === "transaction-update") {
+    return db.execute(sql`
+      WITH ${candidate},
+      mutation AS (
+        UPDATE transactions target
+        SET account_id = (c.payload->'input'->>'accountId')::uuid,
+            destination_account_id = NULLIF(c.payload->'input'->>'destinationAccountId', '')::uuid,
+            category_id = NULLIF(c.payload->'input'->>'categoryId', '')::uuid,
+            type = c.payload->'input'->>'type',
+            amount = (c.payload->'input'->>'amount')::numeric,
+            adjustment_direction = NULLIF(c.payload->'input'->>'adjustmentDirection', ''),
+            description = NULLIF(c.payload->'input'->>'description', ''),
+            occurred_at = (c.payload->'input'->>'occurredAt')::timestamptz,
+            updated_at = now()
+        FROM candidate c
+        WHERE c.action_type = 'transaction-update'
+          AND target.id = (c.payload->>'transactionId')::uuid
+          AND target.user_id = c.user_id
+          AND EXISTS (
+            SELECT 1
+            FROM financial_accounts source
+            WHERE source.user_id = c.user_id
+              AND source.id = (c.payload->'input'->>'accountId')::uuid
+              AND source.is_archived = false
+          )
+          AND (
+            c.payload->'input'->>'type' NOT IN ('income', 'expense')
+            OR EXISTS (
+              SELECT 1
+              FROM categories category
+              WHERE category.user_id = c.user_id
+                AND category.id = (c.payload->'input'->>'categoryId')::uuid
+                AND category.type = c.payload->'input'->>'type'
+                AND category.is_archived = false
+            )
+          )
+          AND (
+            c.payload->'input'->>'type' <> 'transfer'
+            OR EXISTS (
+              SELECT 1
+              FROM financial_accounts source
+              JOIN financial_accounts destination
+                ON destination.user_id = source.user_id
+              WHERE source.user_id = c.user_id
+                AND source.id = (c.payload->'input'->>'accountId')::uuid
+                AND destination.id = (c.payload->'input'->>'destinationAccountId')::uuid
+                AND source.id <> destination.id
+                AND source.is_archived = false
+                AND destination.is_archived = false
+                AND source.currency = destination.currency
+            )
+          )
+        RETURNING target.id::text AS target_id
+      ),
+      completed AS (
+        UPDATE whatsapp_pending_actions pending
+        SET status = 'confirmed',
+            confirmation_message_id = ${confirmationMessageId}
+        FROM candidate c, mutation
+        WHERE pending.id = c.id
+        RETURNING pending.id
+      )
+      SELECT id FROM completed
+    `);
+  }
+
+  if (action.kind === "transaction-delete") {
+    return db.execute(sql`
+      WITH ${candidate},
+      mutation AS (
+        DELETE FROM transactions target
+        USING candidate c
+        WHERE c.action_type = 'transaction-delete'
+          AND target.id = (c.payload->>'transactionId')::uuid
+          AND target.user_id = c.user_id
+        RETURNING target.id::text AS target_id
+      ),
+      completed AS (
+        UPDATE whatsapp_pending_actions pending
+        SET status = 'confirmed',
+            confirmation_message_id = ${confirmationMessageId}
+        FROM candidate c, mutation
+        WHERE pending.id = c.id
+        RETURNING pending.id
+      )
+      SELECT id FROM completed
+    `);
+  }
+
+  if (action.kind === "budget-create") {
+    return db.execute(sql`
+      WITH ${candidate},
+      mutation AS (
+        INSERT INTO budgets (
+          id, user_id, category_id, name, amount, currency, period_start, period_end
+        )
+        SELECT
+          (c.payload->>'recordId')::uuid,
+          c.user_id,
+          (c.payload->'input'->>'categoryId')::uuid,
+          c.payload->'input'->>'name',
+          (c.payload->'input'->>'amount')::numeric,
+          c.payload->'input'->>'currency',
+          (c.payload->'input'->>'periodStart')::date,
+          (c.payload->'input'->>'periodEnd')::date
+        FROM candidate c
+        WHERE c.action_type = 'budget-create'
+          AND EXISTS (
+            SELECT 1
+            FROM categories category
+            WHERE category.user_id = c.user_id
+              AND category.id = (c.payload->'input'->>'categoryId')::uuid
+              AND category.type = 'expense'
+              AND category.is_archived = false
+          )
+        RETURNING id::text AS target_id
+      ),
+      completed AS (
+        UPDATE whatsapp_pending_actions pending
+        SET status = 'confirmed',
+            confirmation_message_id = ${confirmationMessageId}
+        FROM candidate c, mutation
+        WHERE pending.id = c.id
+        RETURNING pending.id
+      )
+      SELECT id FROM completed
+    `);
+  }
+
+  if (action.kind === "budget-update") {
+    return db.execute(sql`
+      WITH ${candidate},
+      mutation AS (
+        UPDATE budgets target
+        SET category_id = (c.payload->'input'->>'categoryId')::uuid,
+            name = c.payload->'input'->>'name',
+            amount = (c.payload->'input'->>'amount')::numeric,
+            currency = c.payload->'input'->>'currency',
+            period_start = (c.payload->'input'->>'periodStart')::date,
+            period_end = (c.payload->'input'->>'periodEnd')::date,
+            updated_at = now()
+        FROM candidate c
+        WHERE c.action_type = 'budget-update'
+          AND target.id = (c.payload->>'budgetId')::uuid
+          AND target.user_id = c.user_id
+          AND EXISTS (
+            SELECT 1
+            FROM categories category
+            WHERE category.user_id = c.user_id
+              AND category.id = (c.payload->'input'->>'categoryId')::uuid
+              AND category.type = 'expense'
+              AND category.is_archived = false
+          )
+        RETURNING target.id::text AS target_id
+      ),
+      completed AS (
+        UPDATE whatsapp_pending_actions pending
+        SET status = 'confirmed',
+            confirmation_message_id = ${confirmationMessageId}
+        FROM candidate c, mutation
+        WHERE pending.id = c.id
+        RETURNING pending.id
+      )
+      SELECT id FROM completed
+    `);
+  }
+
+  return db.execute(sql`
+    WITH ${candidate},
+    mutation AS (
+      DELETE FROM budgets target
+      USING candidate c
+      WHERE c.action_type = 'budget-delete'
+        AND target.id = (c.payload->>'budgetId')::uuid
+        AND target.user_id = c.user_id
+      RETURNING target.id::text AS target_id
+    ),
+    completed AS (
+      UPDATE whatsapp_pending_actions pending
+      SET status = 'confirmed',
+          confirmation_message_id = ${confirmationMessageId}
+      FROM candidate c, mutation
+      WHERE pending.id = c.id
+      RETURNING pending.id
+    )
+    SELECT id FROM completed
+  `);
+}
+
+export async function confirmWhatsAppPendingAction(
+  senderId: string,
+  code: string,
+  confirmationMessageId: string,
+): Promise<
+  "confirmed" | "already-confirmed" | "expired" | "invalid" | "not-found" | "stale"
+> {
+  const confirmationCodeHash = hashWhatsAppToken(code);
+  const [pending] = await db
+    .select()
+    .from(whatsappPendingActions)
+    .where(
+      and(
+        eq(whatsappPendingActions.senderId, senderId),
+        eq(whatsappPendingActions.confirmationCodeHash, confirmationCodeHash),
+      ),
+    )
+    .limit(1);
+
+  if (!pending) {
+    return "not-found";
+  }
+  if (pending.status === "confirmed") {
+    return "already-confirmed";
+  }
+  if (pending.status !== "pending" || pending.expiresAt <= new Date()) {
+    return "expired";
+  }
+  if (pending.actionType !== pending.payload.kind) {
+    throw new Error("WhatsApp pending action type does not match its payload.");
+  }
+
+  if (
+    pending.payload.kind === "transaction-create" ||
+    pending.payload.kind === "transaction-update"
+  ) {
+    const { input } = pending.payload;
+    await validateTransaction(pending.userId, {
+      ...input,
+      occurredAt: new Date(input.occurredAt),
+    });
+  }
+
+  const result = await executeWhatsAppPendingAction(
+    pending.id,
+    senderId,
+    confirmationMessageId,
+    pending.payload,
+  );
+
+  if (result.rows.length) {
+    return "confirmed";
+  }
+
+  const [latest] = await db
+    .select({
+      status: whatsappPendingActions.status,
+      expiresAt: whatsappPendingActions.expiresAt,
+    })
+    .from(whatsappPendingActions)
+    .where(eq(whatsappPendingActions.id, pending.id))
+    .limit(1);
+
+  if (latest?.status === "confirmed") {
+    return "already-confirmed";
+  }
+  return latest?.expiresAt && latest.expiresAt <= new Date()
+    ? "expired"
+    : "stale";
 }

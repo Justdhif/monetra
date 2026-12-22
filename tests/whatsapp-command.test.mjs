@@ -38,6 +38,88 @@ test("rejects malformed or ambiguous transaction commands", () => {
   );
 });
 
+test("parses all supported transaction types with decimal strings and dates", () => {
+  assert.deepEqual(
+    parseWhatsAppCommand("transfer 1250.2500 | Bank | Cash | tunai | 2026-12-22"),
+    {
+      kind: "draft",
+      type: "transfer",
+      amount: "1250.2500",
+      accountName: "Bank",
+      destinationAccountName: "Cash",
+      description: "tunai",
+      occurredAt: "2026-12-22",
+    },
+  );
+  assert.deepEqual(
+    parseWhatsAppCommand("koreksi turun 0.5000 | Cash | selisih | 2026-12-22"),
+    {
+      kind: "draft",
+      type: "adjustment",
+      amount: "0.5000",
+      accountName: "Cash",
+      adjustmentDirection: "decrease",
+      description: "selisih",
+      occurredAt: "2026-12-22",
+    },
+  );
+  assert.equal(
+    parseWhatsAppCommand(
+      "UBAH deadbeef | keluar 25 | Food | Cash | makan | 2026-12-22",
+    ).kind,
+    "transaction-update",
+  );
+  assert.deepEqual(
+    parseWhatsAppCommand("HAPUS deadbeef"),
+    { kind: "transaction-delete", reference: "deadbeef" },
+  );
+});
+
+test("parses budget management and insight date range commands", () => {
+  assert.deepEqual(
+    parseWhatsAppCommand(
+      "BUDGET BUAT | Makan bulanan | Food | 500000.50 | IDR | 2026-12-01 | 2026-12-31",
+    ),
+    {
+      kind: "budget-create",
+      budget: {
+        name: "Makan bulanan",
+        categoryName: "Food",
+        amount: "500000.50",
+        currency: "IDR",
+        periodStart: "2026-12-01",
+        periodEnd: "2026-12-31",
+      },
+    },
+  );
+  assert.deepEqual(parseWhatsAppCommand("BUDGET"), { kind: "budget-list" });
+  assert.deepEqual(parseWhatsAppCommand("BUDGET HAPUS deadbeef"), {
+    kind: "budget-delete",
+    reference: "deadbeef",
+  });
+  assert.equal(
+    parseWhatsAppCommand(
+      "BUDGET UBAH deadbeef | Makan bulanan | Food | 600000 | IDR | 2026-12-01 | 2026-12-31",
+    ).kind,
+    "budget-update",
+  );
+  assert.deepEqual(parseWhatsAppCommand("INSIGHT 2026-12"), {
+    kind: "insights",
+    start: "2026-12-01",
+  });
+  assert.deepEqual(parseWhatsAppCommand("INSIGHT 2026-12-01|2026-12-31"), {
+    kind: "insights",
+    start: "2026-12-01",
+    end: "2026-12-31",
+  });
+  assert.equal(
+    parseWhatsAppCommand(
+      "BUDGET BUAT | Invalid | Food | 500000 | rupiah | 2026-12-01 | 2026-12-31",
+    ).kind,
+    "unknown",
+  );
+});
+
 test("accepts valid Meta signatures and rejects modified or missing signatures", () => {
   const body = '{"object":"whatsapp_business_account"}';
   const secret = "test-app-secret";
