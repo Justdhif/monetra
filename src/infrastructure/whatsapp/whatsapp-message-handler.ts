@@ -59,17 +59,20 @@ import type {
 
 const HELP_MESSAGE = [
   "Perintah Monetra:",
-  "AKUN — lihat akun aktif",
-  "KATEGORI MASUK atau KATEGORI KELUAR — lihat kategori",
-  "TRANSAKSI [YYYY-MM] — lihat 10 transaksi terakhir atau bulan tertentu",
+  "bantuan — lihat daftar perintah",
+  "akun — lihat akun aktif",
+  "kategori masuk atau kategori keluar — lihat kategori",
+  "transaksi [YYYY-MM] — lihat 10 transaksi terakhir atau bulan tertentu",
   "masuk 5000000 | Salary | Bank | gaji",
   "keluar 25000 | Food | Cash | makan siang",
   "transfer 100000 | Bank | Cash | pindah tunai",
   "koreksi naik 50000 | Cash | saldo awal",
-  "UBAH <ref> | keluar 25000 | Food | Cash | makan siang | 2026-12-22",
-  "HAPUS <ref> — hapus transaksi setelah konfirmasi",
-  "BUDGET — lihat budget; BUDGET BUAT/UBAH/HAPUS — kelola budget",
-  "INSIGHT [YYYY-MM atau YYYY-MM-DD|YYYY-MM-DD] — ringkasan insight",
+  "ubah <ref> | keluar 25000 | Food | Cash | makan siang | 2026-12-22",
+  "hapus <ref> — hapus transaksi setelah konfirmasi",
+  "budget — lihat budget; budget buat/ubah/hapus — kelola budget",
+  "insight [YYYY-MM atau YYYY-MM-DD|YYYY-MM-DD] — ringkasan insight",
+  "konfirmasi <kode> — menyetujui perubahan",
+  "batal <kode> — membatalkan perubahan",
   "Setiap perubahan transaksi atau budget perlu konfirmasi.",
 ].join("\n");
 
@@ -159,11 +162,11 @@ async function handleDraftCommand(
   );
 
   if (!account) {
-    return "Akun tidak ditemukan atau namanya ambigu. Kirim AKUN untuk melihat akun aktif, lalu tulis nama akun persis.";
+    return "Akun tidak ditemukan atau namanya ambigu. Kirim akun untuk melihat akun aktif, lalu tulis nama akun persis.";
   }
   if (!category) {
     const categoryCommand =
-      command.type === "income" ? "KATEGORI MASUK" : "KATEGORI KELUAR";
+      command.type === "income" ? "kategori masuk" : "kategori keluar";
     return `Kategori tidak ditemukan atau namanya ambigu. Kirim ${categoryCommand}, lalu tulis nama kategori persis.`;
   }
 
@@ -263,8 +266,8 @@ function formatTransactionPreview(
     `Akun: ${draft.accountName}`,
     `Tanggal: ${draft.occurredAt.toISOString().slice(0, 10)}`,
     draft.description ? `Catatan: ${draft.description}` : "",
-    `Balas KONFIRMASI ${confirmationCode} dalam 15 menit untuk menyimpan.`,
-    `Balas BATAL ${confirmationCode} untuk membatalkan.`,
+    `Balas konfirmasi ${confirmationCode} dalam 15 menit untuk menyimpan.`,
+    `Balas batal ${confirmationCode} untuk membatalkan.`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -352,8 +355,8 @@ function formatPendingAction(
   }
 
   preview.push(
-    `Balas KONFIRMASI ${confirmationCode} dalam 15 menit untuk melanjutkan.`,
-    `Balas BATAL ${confirmationCode} untuk membatalkan.`,
+    `Balas konfirmasi ${confirmationCode} dalam 15 menit untuk melanjutkan.`,
+    `Balas batal ${confirmationCode} untuk membatalkan.`,
   );
   return preview.join("\n");
 }
@@ -419,12 +422,12 @@ async function prepareTransactionInput(
 
   if (!account) {
     return {
-      error: "Akun tidak ditemukan atau namanya ambigu. Kirim AKUN dan gunakan nama akun persis.",
+      error: "Akun tidak ditemukan atau namanya ambigu. Kirim akun dan gunakan nama akun persis.",
     } as const;
   }
   if (command.type === "transfer" && !destinationAccount) {
     return {
-      error: "Akun tujuan tidak ditemukan atau namanya ambigu. Kirim AKUN dan gunakan nama akun persis.",
+      error: "Akun tujuan tidak ditemukan atau namanya ambigu. Kirim akun dan gunakan nama akun persis.",
     } as const;
   }
   if (
@@ -432,7 +435,7 @@ async function prepareTransactionInput(
     !category
   ) {
     return {
-      error: `Kategori tidak ditemukan atau namanya ambigu. Kirim KATEGORI ${command.type === "income" ? "MASUK" : "KELUAR"} dan gunakan nama persis.`,
+      error: `Kategori tidak ditemukan atau namanya ambigu. Kirim kategori ${command.type === "income" ? "masuk" : "keluar"} dan gunakan nama persis.`,
     } as const;
   }
 
@@ -554,7 +557,7 @@ async function resolveTransactionReference(
   const matches = await findWhatsAppTransactionsByReference(userId, reference);
   if (!matches.length) {
     return {
-      error: "Transaksi tidak ditemukan. Kirim TRANSAKSI untuk melihat referensi.",
+      error: "Transaksi tidak ditemukan. Kirim transaksi untuk melihat referensi.",
     } as const;
   }
   if (matches.length > 1) {
@@ -566,7 +569,7 @@ async function resolveTransactionReference(
   const match = matches.at(0);
   if (!match) {
     return {
-      error: "Transaksi tidak ditemukan. Kirim TRANSAKSI untuk melihat referensi.",
+      error: "Transaksi tidak ditemukan. Kirim transaksi untuk melihat referensi.",
     } as const;
   }
   const before: WhatsAppTransactionPreview = {
@@ -681,7 +684,7 @@ async function resolveBudgetReference(
 
   if (!matches.length) {
     return {
-      error: "Budget tidak ditemukan. Kirim BUDGET untuk melihat referensi.",
+      error: "Budget tidak ditemukan. Kirim budget untuk melihat referensi.",
     } as const;
   }
   if (matches.length > 1) {
@@ -693,7 +696,7 @@ async function resolveBudgetReference(
   const match = matches.at(0);
   if (!match) {
     return {
-      error: "Budget tidak ditemukan. Kirim BUDGET untuk melihat referensi.",
+      error: "Budget tidak ditemukan. Kirim budget untuk melihat referensi.",
     } as const;
   }
   const before: WhatsAppBudgetPreview = {
@@ -724,7 +727,7 @@ async function prepareBudgetInput(
   const category = findUniqueByName(categories, command.categoryName);
   if (!category) {
     return {
-      error: "Kategori pengeluaran tidak ditemukan atau namanya ambigu. Kirim KATEGORI KELUAR dan gunakan nama persis.",
+      error: "Kategori pengeluaran tidak ditemukan atau namanya ambigu. Kirim kategori keluar dan gunakan nama persis.",
     } as const;
   }
 
@@ -753,7 +756,7 @@ async function prepareBudgetInput(
 async function handleBudgetList(userId: string) {
   const budgets = await getBudgets(userId);
   if (!budgets.length) {
-    return "Belum ada budget. Gunakan BUDGET BUAT untuk menambahkan budget.";
+    return "Belum ada budget. Gunakan budget buat untuk menambahkan budget.";
   }
 
   const lines = budgets.slice(0, 15).map((budget) => {
@@ -856,7 +859,7 @@ async function handleInsights(
       !validDateString(requestedEnd) ||
       requestedStart > requestedEnd
     ) {
-      return "Periode insight tidak valid. Gunakan INSIGHT YYYY-MM atau INSIGHT YYYY-MM-DD|YYYY-MM-DD.";
+      return "Periode insight tidak valid. Gunakan insight YYYY-MM atau insight YYYY-MM-DD|YYYY-MM-DD.";
     }
     start = requestedStart;
     end = requestedEnd;
@@ -1148,7 +1151,7 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
   if (!connection) {
     await sendWhatsAppText(
       message.from,
-      "Tautkan nomor ini dari halaman Profile Monetra. Buat kode sekali pakai, lalu kirim HUBUNGKAN <kode> ke nomor WhatsApp bisnis Monetra.",
+      "Tautkan nomor ini dari halaman Profile Monetra. Buat kode sekali pakai, lalu kirim hubungkan <kode> ke nomor WhatsApp bisnis Monetra.",
     );
     return;
   }
@@ -1156,7 +1159,7 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
   if (message.type !== "text" || !message.text?.body) {
     await sendWhatsAppText(
       message.from,
-      "Saat ini bot hanya menerima pesan teks. Kirim BANTUAN untuk melihat format perintah.",
+      "Saat ini bot hanya menerima pesan teks. Kirim bantuan untuk melihat format perintah.",
     );
     return;
   }

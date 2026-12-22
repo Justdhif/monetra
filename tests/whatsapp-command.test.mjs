@@ -11,6 +11,9 @@ import {
 import { whatsappWebhookSchema } from "../src/lib/validators/whatsapp-webhook-schema.ts";
 
 test("parses income and expense drafts without converting money to numbers", () => {
+  assert.deepEqual(parseWhatsAppCommand("bantuan"), { kind: "help" });
+  assert.deepEqual(parseWhatsAppCommand("help"), { kind: "help" });
+  assert.deepEqual(parseWhatsAppCommand("menu"), { kind: "help" });
   assert.deepEqual(
     parseWhatsAppCommand("keluar 1250.2500 | Food | Cash | makan siang"),
     {
@@ -23,6 +26,10 @@ test("parses income and expense drafts without converting money to numbers", () 
     },
   );
   assert.equal(parseWhatsAppCommand("masuk 100000 | Salary | Bank").type, "income");
+  assert.equal(
+    parseWhatsAppCommand("konfirmasi 0123456789ABCDEF").kind,
+    "confirm",
+  );
   assert.equal(
     parseWhatsAppCommand("KONFIRMASI 0123456789ABCDEF").kind,
     "confirm",
@@ -65,12 +72,12 @@ test("parses all supported transaction types with decimal strings and dates", ()
   );
   assert.equal(
     parseWhatsAppCommand(
-      "UBAH deadbeef | keluar 25 | Food | Cash | makan | 2026-12-22",
+      "ubah deadbeef | keluar 25 | Food | Cash | makan | 2026-12-22",
     ).kind,
     "transaction-update",
   );
   assert.deepEqual(
-    parseWhatsAppCommand("HAPUS deadbeef"),
+    parseWhatsAppCommand("hapus deadbeef"),
     { kind: "transaction-delete", reference: "deadbeef" },
   );
 });
@@ -78,7 +85,7 @@ test("parses all supported transaction types with decimal strings and dates", ()
 test("parses budget management and insight date range commands", () => {
   assert.deepEqual(
     parseWhatsAppCommand(
-      "BUDGET BUAT | Makan bulanan | Food | 500000.50 | IDR | 2026-12-01 | 2026-12-31",
+      "budget buat | Makan bulanan | Food | 500000.50 | IDR | 2026-12-01 | 2026-12-31",
     ),
     {
       kind: "budget-create",
@@ -92,29 +99,29 @@ test("parses budget management and insight date range commands", () => {
       },
     },
   );
-  assert.deepEqual(parseWhatsAppCommand("BUDGET"), { kind: "budget-list" });
-  assert.deepEqual(parseWhatsAppCommand("BUDGET HAPUS deadbeef"), {
+  assert.deepEqual(parseWhatsAppCommand("budget"), { kind: "budget-list" });
+  assert.deepEqual(parseWhatsAppCommand("budget hapus deadbeef"), {
     kind: "budget-delete",
     reference: "deadbeef",
   });
   assert.equal(
     parseWhatsAppCommand(
-      "BUDGET UBAH deadbeef | Makan bulanan | Food | 600000 | IDR | 2026-12-01 | 2026-12-31",
+      "budget ubah deadbeef | Makan bulanan | Food | 600000 | IDR | 2026-12-01 | 2026-12-31",
     ).kind,
     "budget-update",
   );
-  assert.deepEqual(parseWhatsAppCommand("INSIGHT 2026-12"), {
+  assert.deepEqual(parseWhatsAppCommand("insight 2026-12"), {
     kind: "insights",
     start: "2026-12-01",
   });
-  assert.deepEqual(parseWhatsAppCommand("INSIGHT 2026-12-01|2026-12-31"), {
+  assert.deepEqual(parseWhatsAppCommand("insight 2026-12-01|2026-12-31"), {
     kind: "insights",
     start: "2026-12-01",
     end: "2026-12-31",
   });
   assert.equal(
     parseWhatsAppCommand(
-      "BUDGET BUAT | Invalid | Food | 500000 | rupiah | 2026-12-01 | 2026-12-31",
+      "budget buat | Invalid | Food | 500000 | rupiah | 2026-12-01 | 2026-12-31",
     ).kind,
     "unknown",
   );

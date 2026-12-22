@@ -7,36 +7,37 @@ Monetra uses Meta's official WhatsApp Cloud API. The Vercel deployment receives 
 Link a WhatsApp sender from the signed-in Monetra Profile page. Send the one-time code to the business number shown in Meta:
 
 ```text
-HUBUNGKAN <one-time-code>
+hubungkan <one-time-code>
 ```
 
 After linking, the bot accepts:
 
 ```text
-AKUN
-KATEGORI MASUK
-KATEGORI KELUAR
-TRANSAKSI [YYYY-MM]
+bantuan
+akun
+kategori masuk
+kategori keluar
+transaksi [YYYY-MM]
 masuk 5000000 | Salary | Bank | gaji
 keluar 25000 | Food | Cash | makan siang
 transfer 100000 | Bank | Cash | pindah tunai
 koreksi naik 50000 | Cash | koreksi saldo
-UBAH <transaction-ref> | keluar 25000 | Food | Cash | makan siang | 2026-12-22
-HAPUS <transaction-ref>
-BUDGET
-BUDGET BUAT | Makan bulanan | Food | 500000 | IDR | 2026-12-01 | 2026-12-31
-BUDGET UBAH <budget-ref> | Makan bulanan | Food | 600000 | IDR | 2026-12-01 | 2026-12-31
-BUDGET HAPUS <budget-ref>
-INSIGHT
-INSIGHT 2026-12
-INSIGHT 2026-12-01|2026-12-31
-KONFIRMASI <confirmation-code>
-BATAL <confirmation-code>
+ubah <transaction-ref> | keluar 25000 | Food | Cash | makan siang | 2026-12-22
+hapus <transaction-ref>
+budget
+budget buat | Makan bulanan | Food | 500000 | IDR | 2026-12-01 | 2026-12-31
+budget ubah <budget-ref> | Makan bulanan | Food | 600000 | IDR | 2026-12-01 | 2026-12-31
+budget hapus <budget-ref>
+insight
+insight 2026-12
+insight 2026-12-01|2026-12-31
+konfirmasi <confirmation-code>
+batal <confirmation-code>
 ```
 
-Category and account names must match active Monetra records and must not contain the `|` separator. Amounts use digits and an optional decimal point with up to four fractional digits; do not include thousands separators. Income, expense, transfer, and balance-adjustment commands are supported. Transfers require distinct active accounts in the same currency; adjustments require `naik` or `turun`. New transactions default to the date in the user's Monetra time zone. Transaction and budget references are the first eight characters of their IDs shown by `TRANSAKSI` and `BUDGET`; use the full ID if a reference is ambiguous.
+Command names are case-insensitive, but lowercase is the documented and recommended format. Category and account names must match active Monetra records and must not contain the `|` separator. Amounts use digits and an optional decimal point with up to four fractional digits; do not include thousands separators. Income, expense, transfer, and balance-adjustment commands are supported. Transfers require distinct active accounts in the same currency; adjustments require `naik` or `turun`. New transactions default to the date in the user's Monetra time zone. Transaction and budget references are the first eight characters of their IDs shown by `transaksi` and `budget`; use the full ID if a reference is ambiguous.
 
-Every financial change shows a preview and must be confirmed within 15 minutes before Monetra applies it. This includes transaction creation, edits, and deletion, and budget creation, edits, and deletion. `INSIGHT` summarizes income, expenses, cash flow, category leaders, recent weekly trends, and active budgets for the selected period. Linking codes expire after 10 minutes and are single-use. Unlink a sender from the Profile page.
+Every financial change shows a preview and must be confirmed within 15 minutes before Monetra applies it. This includes transaction creation, edits, and deletion, and budget creation, edits, and deletion. `bantuan` returns the complete command list. `insight` summarizes income, expenses, cash flow, category leaders, recent weekly trends, and active budgets for the selected period. Linking codes expire after 10 minutes and are single-use. Unlink a sender from the Profile page.
 
 ## Meta Developers setup
 
