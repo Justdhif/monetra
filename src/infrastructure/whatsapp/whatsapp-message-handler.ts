@@ -29,7 +29,10 @@ import {
   linkWhatsAppConnection,
 } from "@/infrastructure/database/repositories/whatsapp-repository";
 import { sendWhatsAppText } from "@/infrastructure/whatsapp/whatsapp-cloud-api";
-import { answerWithGroqAgent } from "@/infrastructure/whatsapp/groq-agent";
+import {
+  answerWithGroqAgent,
+  GroqAgentError,
+} from "@/infrastructure/whatsapp/groq-agent";
 import { divideMoneyByDays, formatMoney } from "@/lib/format-money";
 import {
   parseWhatsAppCommand,
@@ -981,26 +984,38 @@ async function handleLinkedCommand(
   }
 
   if (command.kind === "unknown") {
+    let agentResult;
     try {
-      const agentResult = await answerWithGroqAgent(
-        userId,
-        originalMessage,
-      );
-      if (agentResult?.kind === "action") {
-        return handleLinkedCommand(
+      agentResult = await answerWithGroqAgent(userId, originalMessage);
+    } catch (error) {
+      const diagnostic =
+        error instanceof GroqAgentError
+          ? error.diagnostic
+          : {
+              stage: "agent-runtime",
+              errorName: error instanceof Error ? error.name : "UnknownError",
+            };
+      console.error("Groq WhatsApp agent failed.", diagnostic);
+      return "Asisten AI sementara tidak tersedia. Periksa log server untuk kode diagnostik, lalu coba lagi.";
+    }
+
+    if (agentResult?.kind === "action") {
+      try {
+        return await handleLinkedCommand(
           userId,
           waId,
           messageId,
           agentResult.command,
           originalMessage,
         );
+      } catch (error) {
+        console.error("WhatsApp AI action preview failed.", {
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
+        throw error;
       }
-      return agentResult?.text ?? HELP_MESSAGE;
-    } catch (error) {
-      const errorName = error instanceof Error ? error.name : "UnknownError";
-      console.error("Groq WhatsApp agent failed.", { errorName });
-      return "Asisten AI sementara tidak tersedia. Kirim bantuan untuk melihat daftar perintah.";
     }
+    return agentResult?.text ?? HELP_MESSAGE;
   }
 
   if (command.kind === "link") {

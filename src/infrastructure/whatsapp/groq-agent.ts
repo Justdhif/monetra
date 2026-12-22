@@ -33,6 +33,23 @@ export type GroqAgentResult =
   | { kind: "reply"; text: string }
   | { kind: "action"; command: WhatsAppCommand };
 
+export class GroqAgentError extends Error {
+  constructor(
+    message: string,
+    readonly diagnostic: {
+      stage: "configuration" | "request" | "provider" | "data-tool";
+      reason?: string;
+      status?: number;
+      code?: string;
+      fields?: string[];
+      tool?: string;
+    },
+  ) {
+    super(message);
+    this.name = "GroqAgentError";
+  }
+}
+
 const tools = [
   {
     type: "function",
@@ -219,7 +236,22 @@ export async function answerWithGroqAgent(
   userId: string,
   message: string,
 ): Promise<GroqAgentResult | null> {
-  const env = getServerEnv();
+  let env: ReturnType<typeof getServerEnv>;
+  try {
+    env = getServerEnv();
+  } catch (error) {
+    throw new GroqAgentError("Server configuration is invalid.", {
+      stage: "configuration",
+      fields:
+        error instanceof Error && "issues" in error && Array.isArray(error.issues)
+          ? error.issues
+              .map((issue: { path?: unknown[] }) =>
+                Array.isArray(issue.path) ? issue.path.join(".") : "",
+              )
+              .filter(Boolean)
+          : undefined,
+    });
+  }
   if (!env.GROQ_API_KEY) {
     return null;
   }
@@ -247,9 +279,9 @@ export async function answerWithGroqAgent(
 
   const requestSignal = AbortSignal.timeout(20_000);
   for (let turn = 0; turn < 4; turn += 1) {
-    const response = await fetch(
-      "https://api.groq.com/openai/v1/chat/completions",
-      {
+    let response: Response;
+    try {
+      response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${env.GROQ_API_KEY}`,
@@ -264,14 +296,32 @@ export async function answerWithGroqAgent(
           tool_choice: "auto",
         }),
         signal: requestSignal,
-      },
-    );
-
-    if (!response.ok) {
-      throw new Error(`Groq request failed with status ${response.status}.`);
+      });
+    } catch (error) {
+      throw new GroqAgentError("Groq request could not be completed.", {
+        stage: "request",
+        reason: error instanceof Error ? error.name : "UnknownError",
+      });
     }
 
-    const payload = (await response.json()) as {
+    if (!response.ok) {
+      const errorPayload = (await response.json().catch(() => null)) as
+        | { error?: { code?: unknown; type?: unknown } }
+        | null;
+      const rawCode = errorPayload?.error?.code ?? errorPayload?.error?.type;
+      const code =
+        typeof rawCode === "string" &&
+        /^[A-Za-z0-9_.-]{1,80}$/.test(rawCode)
+          ? rawCode
+          : undefined;
+      throw new GroqAgentError("Groq rejected the request.", {
+        stage: "provider",
+        status: response.status,
+        code,
+      });
+    }
+
+    let payload: {
       choices?: Array<{
         message?: {
           content?: string | null;
@@ -279,9 +329,22 @@ export async function answerWithGroqAgent(
         };
       }>;
     };
+    try {
+      payload = (await response.json()) as typeof payload;
+    } catch {
+      throw new GroqAgentError("Groq returned invalid JSON.", {
+        stage: "provider",
+        status: response.status,
+        reason: "invalid-json",
+      });
+    }
     const choice = payload.choices?.[0]?.message;
     if (!choice) {
-      return null;
+      throw new GroqAgentError("Groq returned no assistant message.", {
+        stage: "provider",
+        status: response.status,
+        reason: "missing-choice",
+      });
     }
 
     if (choice.tool_calls?.length) {
@@ -329,41 +392,42 @@ export async function answerWithGroqAgent(
         }
 
         let result: unknown;
-        if (toolCall.function.name === "get_accounts") {
-          const accounts = await getAccounts(userId);
-          const activeAccounts = accounts
-            .filter((account) => !account.isArchived)
-            .map((account) => ({
-              name: account.name,
-              type: account.type,
-              currency: account.currency,
-              balance: account.balance,
+        try {
+          if (toolCall.function.name === "get_accounts") {
+            const accounts = await getAccounts(userId);
+            const activeAccounts = accounts
+              .filter((account) => !account.isArchived)
+              .map((account) => ({
+                name: account.name,
+                type: account.type,
+                currency: account.currency,
+                balance: account.balance,
+              }));
+            result = {
+              accounts: activeAccounts,
+              totalsByCurrency: sumBalancesByCurrency(activeAccounts),
+            };
+          } else if (toolCall.function.name === "get_budgets") {
+            const budgets = await getBudgets(userId);
+            result = budgets.slice(0, 30).map((budget) => ({
+              reference: budget.id.slice(0, 8),
+              name: budget.name,
+              category: budget.categoryName,
+              amount: budget.amount,
+              currency: budget.currency,
+              periodStart: budget.periodStart,
+              periodEnd: budget.periodEnd,
+              used: budget.used,
+              remaining: budget.remaining,
+              status: budget.status,
             }));
-          result = {
-            accounts: activeAccounts,
-            totalsByCurrency: sumBalancesByCurrency(activeAccounts),
-          };
-        } else if (toolCall.function.name === "get_budgets") {
-          const budgets = await getBudgets(userId);
-          result = budgets.slice(0, 30).map((budget) => ({
-            reference: budget.id.slice(0, 8),
-            name: budget.name,
-            category: budget.categoryName,
-            amount: budget.amount,
-            currency: budget.currency,
-            periodStart: budget.periodStart,
-            periodEnd: budget.periodEnd,
-            used: budget.used,
-            remaining: budget.remaining,
-            status: budget.status,
-          }));
-        } else if (toolCall.function.name === "get_categories") {
-          const categories = await getCategories(userId);
-          result = categories.slice(0, 60).map((category) => ({
-            name: category.name,
-            type: category.type,
-          }));
-        } else if (toolCall.function.name === "get_transactions") {
+          } else if (toolCall.function.name === "get_categories") {
+            const categories = await getCategories(userId);
+            result = categories.slice(0, 60).map((category) => ({
+              name: category.name,
+              type: category.type,
+            }));
+          } else if (toolCall.function.name === "get_transactions") {
           const month =
             typeof args.month === "string" ? getCurrentMonthRange(args.month) : undefined;
           const query =
@@ -402,49 +466,57 @@ export async function answerWithGroqAgent(
               occurredAt: transaction.occurredAt.toISOString(),
             }));
           }
-        } else if (toolCall.function.name === "get_monthly_summary") {
-          const month =
-            typeof args.month === "string" ? getCurrentMonthRange(args.month) : getCurrentMonthRange();
-          if (!month) {
-            result = { error: "Month must use YYYY-MM format." };
+          } else if (toolCall.function.name === "get_monthly_summary") {
+            const month =
+              typeof args.month === "string"
+                ? getCurrentMonthRange(args.month)
+                : getCurrentMonthRange();
+            if (!month) {
+              result = { error: "Month must use YYYY-MM format." };
+            } else {
+              const [totals, spending, income] = await Promise.all([
+                getReportTotals(userId, month.start, month.end),
+                getCategorySpending(userId, month.start, month.end),
+                getCategoryIncome(userId, month.start, month.end),
+              ]);
+              result = {
+                month: month.month,
+                totals,
+                topExpenses: spending.slice(0, 5),
+                topIncome: income.slice(0, 5),
+              };
+            }
+          } else if (toolCall.function.name === "get_period_summary") {
+            const start =
+              typeof args.start === "string" ? parseDate(args.start) : null;
+            const inclusiveEnd =
+              typeof args.end === "string" ? parseDate(args.end) : null;
+            if (!start || !inclusiveEnd || start > inclusiveEnd) {
+              result = { error: "Use a valid inclusive date range." };
+            } else {
+              const end = new Date(inclusiveEnd);
+              end.setUTCDate(end.getUTCDate() + 1);
+              const [totals, spending, income] = await Promise.all([
+                getReportTotals(userId, start, end),
+                getCategorySpending(userId, start, end),
+                getCategoryIncome(userId, start, end),
+              ]);
+              result = {
+                start: args.start,
+                end: args.end,
+                totals,
+                topExpenses: spending.slice(0, 5),
+                topIncome: income.slice(0, 5),
+              };
+            }
           } else {
-            const [totals, spending, income] = await Promise.all([
-              getReportTotals(userId, month.start, month.end),
-              getCategorySpending(userId, month.start, month.end),
-              getCategoryIncome(userId, month.start, month.end),
-            ]);
-            result = {
-              month: month.month,
-              totals,
-              topExpenses: spending.slice(0, 5),
-              topIncome: income.slice(0, 5),
-            };
+            result = { error: "Unknown tool." };
           }
-        } else if (toolCall.function.name === "get_period_summary") {
-          const start =
-            typeof args.start === "string" ? parseDate(args.start) : null;
-          const inclusiveEnd =
-            typeof args.end === "string" ? parseDate(args.end) : null;
-          if (!start || !inclusiveEnd || start > inclusiveEnd) {
-            result = { error: "Use a valid inclusive date range." };
-          } else {
-            const end = new Date(inclusiveEnd);
-            end.setUTCDate(end.getUTCDate() + 1);
-            const [totals, spending, income] = await Promise.all([
-              getReportTotals(userId, start, end),
-              getCategorySpending(userId, start, end),
-              getCategoryIncome(userId, start, end),
-            ]);
-            result = {
-              start: args.start,
-              end: args.end,
-              totals,
-              topExpenses: spending.slice(0, 5),
-              topIncome: income.slice(0, 5),
-            };
-          }
-        } else {
-          result = { error: "Unknown tool." };
+        } catch {
+          throw new GroqAgentError("An assistant data tool failed.", {
+            stage: "data-tool",
+            tool: toolCall.function.name,
+          });
         }
 
         messages.push({
