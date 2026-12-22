@@ -288,7 +288,7 @@ export async function answerWithGroqAgent(
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: env.GROQ_MODEL ?? "llama-3.3-70b-versatile",
+          model: env.GROQ_MODEL ?? "openai/gpt-oss-20b",
           temperature: 0.3,
           max_tokens: 700,
           messages,

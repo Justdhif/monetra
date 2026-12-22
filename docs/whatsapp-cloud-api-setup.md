@@ -48,7 +48,7 @@ Configure these server-only environment variables:
 | Variable | Required | Kegunaan |
 | --- | --- | --- |
 | `GROQ_API_KEY` | Ya untuk AI mode | API key server-side dari Groq |
-| `GROQ_MODEL` | Opsional | Default: `llama-3.3-70b-versatile` |
+| `GROQ_MODEL` | Opsional | Default: `openai/gpt-oss-20b` |
 
 The assistant accesses private data only through server-side tools scoped to the linked Monetra user. It can prepare transaction and budget changes, but every change creates a preview and requires the confirmation code shown in the preview. The assistant cannot confirm or cancel changes on the user's behalf. If the requested target or required details are ambiguous, it should ask a follow-up question.
 
