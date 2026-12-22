@@ -1,56 +1,72 @@
 # Monetra
 
-Monetra is a Next.js App Router project using TypeScript, Tailwind CSS, shadcn/ui, Neon PostgreSQL, Drizzle ORM, Better Auth, and an installable PWA shell.
+Monetra adalah Progressive Web App untuk mengelola keuangan pribadi. Aplikasi ini memusatkan pencatatan pemasukan, pengeluaran, transfer, saldo akun, anggaran, laporan, dan integrasi WhatsApp dalam satu workspace yang privat dan responsif.
 
-## Requirements
+## Documentation
 
-- Node.js 20.9 or newer
-- A Neon PostgreSQL database for authentication and server-side data
+Gunakan dokumentasi berikut sebagai sumber referensi pengembangan dan operasional:
 
-## Local setup
+| Dokumen | Tujuan |
+| --- | --- |
+| [Getting Started](./docs/getting-started.md) | Persyaratan, instalasi, konfigurasi, dan menjalankan Monetra secara lokal |
+| [Architecture](./docs/architecture.md) | Lapisan aplikasi, struktur folder, alur dependency, dan pola implementasi |
+| [Database](./docs/database.md) | Schema Drizzle, migration, perhitungan saldo, dan aturan integritas data |
+| [Development](./docs/development.md) | Perintah proyek, testing, quality checks, dan konvensi pengembangan |
+| [Feature Overview](./docs/feature-overview.md) | Fitur produk, navigasi, PWA, keamanan, dan status cakupan saat ini |
+| [WhatsApp Cloud API](./docs/whatsapp-cloud-api-setup.md) | Konfigurasi Meta, webhook, environment variables, dan pengujian lokal |
+| [Product Requirements](./PRD.md) | Visi produk, kebutuhan fungsional, roadmap, dan acceptance criteria |
 
-1. Install dependencies:
+## Tech Stack
 
-   ```powershell
-   npm install
-   ```
+- Next.js App Router dan React
+- TypeScript
+- Tailwind CSS dan shadcn/ui
+- Neon PostgreSQL
+- Drizzle ORM dan Drizzle Kit
+- Better Auth melalui Neon Auth
+- Neon Object Storage untuk lampiran
+- Progressive Web App dengan service worker
+- WhatsApp Cloud API
 
-2. Create a local environment file:
+## Core Features
 
-   ```powershell
-   Copy-Item .env.example .env.local
-   ```
+- Dashboard saldo dan ringkasan arus kas
+- Akun keuangan, kategori, pemasukan, pengeluaran, dan transfer
+- Koreksi saldo serta riwayat transaksi
+- Anggaran dan insight periode keuangan
+- Laporan dengan ekspor CSV dan backup JSON
+- Lampiran transaksi privat
+- Autentikasi, otorisasi per pemilik data, dan route protection
+- Pengelolaan transaksi dan insight melalui WhatsApp dengan kode konfirmasi
 
-3. Set `DATABASE_URL` to your Neon connection string. Replace `BETTER_AUTH_SECRET` with a randomly generated secret of at least 32 characters, then set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from a Google OAuth web client. Keep `.env.local` private.
+## Quick Start
 
-4. In Google Cloud Console, add `http://localhost:3000/api/auth/callback/google` as an authorized redirect URI. Use `https://your-domain/api/auth/callback/google` for production.
+Persyaratan minimum:
 
-5. Generate the initial Drizzle migration, review the SQL under `drizzle/`, and apply it:
+- Node.js 20.9 atau lebih baru
+- npm
+- Database Neon PostgreSQL
+- Konfigurasi Better Auth/Neon Auth
 
-   ```powershell
-   npm run db:generate
-   npm run db:migrate
-   ```
+```powershell
+npm install
+Copy-Item .env.example .env.local
+npm run db:generate
+npm run db:migrate
+npm run dev
+```
 
-6. Start the development server:
+Lengkapi environment variables yang diperlukan sebelum menjalankan aplikasi. Detail konfigurasi tersedia di [Getting Started](./docs/getting-started.md).
 
-   ```powershell
-   npm run dev
-   ```
+## Local URLs
 
-The home page is available at `http://localhost:3000`; Google sign-in is at `http://localhost:3000/login`; the health endpoint is `http://localhost:3000/api/health`.
+| URL | Kegunaan |
+| --- | --- |
+| `http://localhost:3000` | Halaman aplikasi utama |
+| `http://localhost:3000/login` | Halaman login |
+| `http://localhost:3000/api/health` | Health endpoint |
 
-## WhatsApp Cloud API
-
-Monetra can receive transaction commands through the official WhatsApp Cloud API. Configure the Meta app, webhook, and server-only environment variables by following the [WhatsApp Cloud API setup guide](./docs/whatsapp-cloud-api-setup.md). The bot supports income and expense drafts and always requires an explicit confirmation before saving.
-
-## PWA and offline behavior
-
-The app exposes a web manifest and registers a service worker. It caches the generic offline page and static, same-origin assets only. It does not cache API responses, authenticated pages, or private financial information. Offline transaction writes and private-data caching are intentionally not enabled.
-
-Service workers require HTTPS in production; browsers allow them on `localhost` during development.
-
-## Quality checks
+## Quality Checks
 
 ```powershell
 npm test
@@ -58,3 +74,5 @@ npm run lint
 npm run typecheck
 npm run build
 ```
+
+Jalankan pemeriksaan yang relevan dengan perubahan sebelum membuat commit atau mengirim ke deployment.
