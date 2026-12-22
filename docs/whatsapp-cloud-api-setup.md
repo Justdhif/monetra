@@ -39,6 +39,21 @@ Command names are case-insensitive, but lowercase is the documented and recommen
 
 Every financial change shows a preview and must be confirmed within 15 minutes before Monetra applies it. This includes transaction creation, edits, and deletion, and budget creation, edits, and deletion. `bantuan` returns the complete command list. `insight` summarizes income, expenses, cash flow, category leaders, recent weekly trends, and active budgets for the selected period. Linking codes expire after 10 minutes and are single-use. Unlink a sender from the Profile page.
 
+## Natural-language assistant
+
+After a WhatsApp sender is linked, unrecognized messages can be sent to the Groq assistant. It can respond to greetings and general conversation, answer questions about balances, accounts, budgets, recent transactions, and monthly cash flow, and prepare supported transaction or budget changes from natural-language requests.
+
+Configure these server-only environment variables:
+
+| Variable | Required | Kegunaan |
+| --- | --- | --- |
+| `GROQ_API_KEY` | Ya untuk AI mode | API key server-side dari Groq |
+| `GROQ_MODEL` | Opsional | Default: `llama-3.3-70b-versatile` |
+
+The assistant accesses private data only through server-side tools scoped to the linked Monetra user. It can prepare transaction and budget changes, but every change creates a preview and requires the confirmation code shown in the preview. The assistant cannot confirm or cancel changes on the user's behalf. If the requested target or required details are ambiguous, it should ask a follow-up question.
+
+The assistant does not retain conversation history between messages. Natural-language messages and any financial data requested through tools are sent to Groq to generate a response; review Groq's current privacy and data-retention terms before enabling this integration with real financial data.
+
 ## Meta Developers setup
 
 1. Create a Meta app with the business use case and add the WhatsApp product. Start with the test business phone number and add your WhatsApp account as a permitted test recipient.

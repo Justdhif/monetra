@@ -22,6 +22,8 @@ const serverEnvSchema = z.object({
     .string()
     .regex(/^v\d+\.\d+$/)
     .optional(),
+  GROQ_API_KEY: z.string().min(1).optional(),
+  GROQ_MODEL: z.string().min(1).optional(),
 });
 
 export function getServerEnv() {

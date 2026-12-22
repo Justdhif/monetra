@@ -29,6 +29,7 @@ import {
   linkWhatsAppConnection,
 } from "@/infrastructure/database/repositories/whatsapp-repository";
 import { sendWhatsAppText } from "@/infrastructure/whatsapp/whatsapp-cloud-api";
+import { answerWithGroqAgent } from "@/infrastructure/whatsapp/groq-agent";
 import { divideMoneyByDays, formatMoney } from "@/lib/format-money";
 import {
   parseWhatsAppCommand,
@@ -973,9 +974,33 @@ async function handleLinkedCommand(
   waId: string,
   messageId: string,
   command: WhatsAppCommand,
+  originalMessage: string,
 ): Promise<string> {
-  if (command.kind === "help" || command.kind === "unknown") {
+  if (command.kind === "help") {
     return HELP_MESSAGE;
+  }
+
+  if (command.kind === "unknown") {
+    try {
+      const agentResult = await answerWithGroqAgent(
+        userId,
+        originalMessage,
+      );
+      if (agentResult?.kind === "action") {
+        return handleLinkedCommand(
+          userId,
+          waId,
+          messageId,
+          agentResult.command,
+          originalMessage,
+        );
+      }
+      return agentResult?.text ?? HELP_MESSAGE;
+    } catch (error) {
+      const errorName = error instanceof Error ? error.name : "UnknownError";
+      console.error("Groq WhatsApp agent failed.", { errorName });
+      return "Asisten AI sementara tidak tersedia. Kirim bantuan untuk melihat daftar perintah.";
+    }
   }
 
   if (command.kind === "link") {
@@ -1169,6 +1194,7 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
     message.from,
     message.id,
     command,
+    body ?? "",
   );
   await sendWhatsAppText(message.from, reply);
 }
