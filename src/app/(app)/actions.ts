@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { getWhatsAppEnv } from "@/config/env";
 import { requireCurrentUser } from "@/infrastructure/auth/require-current-user";
 import {
   archiveCategory,
@@ -29,6 +30,10 @@ import {
   updateTransaction,
 } from "@/infrastructure/database/repositories/finance-repository";
 import {
+  createWhatsAppLinkCode,
+  removeWhatsAppConnection,
+} from "@/infrastructure/database/repositories/whatsapp-repository";
+import {
   deleteAttachmentObject,
   StorageConfigurationError,
   uploadAttachmentObject,
@@ -50,6 +55,13 @@ export interface FinanceActionState {
   message: string;
   success: boolean;
   theme?: string;
+}
+
+export interface WhatsAppActionState {
+  message: string;
+  success: boolean;
+  pairingCode?: string;
+  expiresAt?: string;
 }
 
 export interface AccountDetailData {
@@ -636,5 +648,44 @@ export async function savePreferencesAction(
     message: "Preferences saved.",
     success: true,
     theme: parsed.data.theme,
+  };
+}
+
+export async function createWhatsAppLinkCodeAction(
+  _previousState: WhatsAppActionState,
+  _formData: FormData,
+): Promise<WhatsAppActionState> {
+  void _previousState;
+  void _formData;
+  const user = await requireCurrentUser();
+  if (!getWhatsAppEnv().configured) {
+    return {
+      message: "WhatsApp Cloud API belum dikonfigurasi di server.",
+      success: false,
+    };
+  }
+
+  const { code, expiresAt } = await createWhatsAppLinkCode(user.id);
+  revalidatePath("/profile");
+  return {
+    message: "Kode penautan dibuat. Kirim ke nomor WhatsApp bisnis Monetra.",
+    success: true,
+    pairingCode: code,
+    expiresAt: expiresAt.toISOString(),
+  };
+}
+
+export async function removeWhatsAppConnectionAction(
+  _previousState: WhatsAppActionState,
+  _formData: FormData,
+): Promise<WhatsAppActionState> {
+  void _previousState;
+  void _formData;
+  const user = await requireCurrentUser();
+  await removeWhatsAppConnection(user.id);
+  revalidatePath("/profile");
+  return {
+    message: "WhatsApp berhasil dilepas dari akun Monetra.",
+    success: true,
   };
 }

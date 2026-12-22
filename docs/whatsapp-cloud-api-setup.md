@@ -1,0 +1,93 @@
+# WhatsApp Cloud API Setup
+
+Monetra uses Meta's official WhatsApp Cloud API. The Vercel deployment receives signed webhooks at `/api/whatsapp/webhook`; it does not keep a WhatsApp Web session or a persistent socket open.
+
+## Supported commands
+
+Link a WhatsApp sender from the signed-in Monetra Profile page. Send the one-time code to the business number shown in Meta:
+
+```text
+HUBUNGKAN <one-time-code>
+```
+
+After linking, the bot accepts:
+
+```text
+AKUN
+KATEGORI MASUK
+KATEGORI KELUAR
+masuk 5000000 | Salary | Bank | gaji
+keluar 25000 | Food | Cash | makan siang
+KONFIRMASI <confirmation-code>
+BATAL <confirmation-code>
+```
+
+The category and account names must match active Monetra records and must not contain the `|` separator. Amounts use digits and an optional decimal point with up to four fractional digits; do not include thousands separators. New transactions default to the date in the user's Monetra time zone. The bot currently supports only income and expense, not transfers or adjustments.
+
+Every draft shows its category, account, amount, currency, and date. A user must confirm it within 15 minutes before Monetra saves it. Linking codes expire after 10 minutes and are single-use. Unlink a sender from the Profile page.
+
+## Meta Developers setup
+
+1. Create a Meta app with the business use case and add the WhatsApp product. Start with the test business phone number and add your WhatsApp account as a permitted test recipient.
+2. In the WhatsApp API setup page, note the **Phone Number ID**. The temporary access token shown there is for testing. For a direct developer's production setup, Meta recommends a System User access token with the required business and WhatsApp permissions; see the production-number section below.
+3. Find the app's **App Secret** in the Meta app settings. Do not use the app ID in its place.
+4. Generate a random webhook verification token of at least 32 characters. This token is chosen by you; it is separate from the Meta access token and App Secret.
+5. Add these variables to the Vercel project's server-side Environment Variables. Do not prefix them with `NEXT_PUBLIC_`.
+
+| Variable | Meta source |
+| --- | --- |
+| `WHATSAPP_APP_SECRET` | Meta app settings |
+| `WHATSAPP_ACCESS_TOKEN` | WhatsApp API setup or production System User |
+| `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp API setup |
+| `WHATSAPP_VERIFY_TOKEN` | Random value generated for this webhook |
+| `WHATSAPP_GRAPH_API_VERSION` | Optional; defaults to `v27.0` |
+
+6. Deploy the app, then in Meta's WhatsApp configuration set the callback URL to `https://<your-domain>/api/whatsapp/webhook` and enter the exact `WHATSAPP_VERIFY_TOKEN` value. Subscribe the app to the `messages` webhook field.
+7. Send a test message to the Meta test number, link it from Monetra Profile, then try a draft, confirmation, cancellation, and unlinking.
+
+Meta's Graph API versions and dashboard labels change over time. Check the [Graph API changelog](https://developers.facebook.com/documentation/development/graph-api/changelog) before changing the configured version. For detailed Cloud API instructions, use Meta's [Get Started](https://developers.facebook.com/documentation/business-messaging/whatsapp/cloud-api/get-started) and [Text Messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/text-messages) guides.
+
+## Use your own business phone number
+
+The test number is separate from a real business number. To switch this Monetra deployment to your own number:
+
+1. Use a number owned by you or your business that can receive Meta's SMS or voice verification. Prefer a dedicated business SIM/eSIM, and add it to the WhatsApp account in WhatsApp Manager or the Meta App Dashboard. Verify ownership and set the required display name.
+2. Check whether the number is already registered in the consumer WhatsApp app or WhatsApp Business app before proceeding. Under Meta's standard Cloud API registration, a number already in use with WhatsApp must first be deleted from that WhatsApp account; once registered for Cloud API, it cannot continue to be used in the WhatsApp app. Do not do this to a personal number unless you accept that impact.
+3. If you need to keep using an existing WhatsApp Business app number, Meta offers a separate Coexistence onboarding path through Embedded Signup for eligible businesses. It requires a Tech Provider or Solution Partner setup and is **not implemented in Monetra's current manual Cloud API integration**. A dedicated number is the simpler option for this project.
+4. Add and verify the number in Meta. Adding it in WhatsApp Manager does not by itself complete Cloud API registration: Meta requires a `POST` request to `/{PHONE_NUMBER_ID}/register`. Use the current Graph API version and an access token with the required permissions. The JSON body is:
+
+   ```json
+   {
+     "messaging_product": "whatsapp",
+     "pin": "<six-digit two-step verification PIN>"
+   }
+   ```
+
+   The `pin` is the number's two-step verification PIN, not the SMS/voice ownership code. If you have not set a PIN, the registration request sets it. Use a secure API client and never put the access token in chat or a committed script.
+5. For a direct-developer production token, create a System User in Business Settings, grant it access to the app and the WhatsApp/Messaging assets, then generate a token for the app with `business_management`, `whatsapp_business_management`, and `whatsapp_business_messaging`. Apply your business's token-expiration and rotation policy.
+6. In Vercel, replace `WHATSAPP_PHONE_NUMBER_ID` with the new number's **Phone Number ID** and `WHATSAPP_ACCESS_TOKEN` with the production token. The Phone Number ID is not the visible phone number. Keep the App Secret and verification token unchanged unless you intentionally rotate them. Redeploy after changing environment variables.
+7. Confirm the new business number is connected in WhatsApp Manager and that the app is subscribed to the `messages` webhook field for its WhatsApp account. Then test the number and webhook before using it with real transactions.
+
+See Meta's [business phone number requirements](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/phone-numbers), [phone number registration](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/registration), [access token guide](https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens), and [Business App Coexistence requirements](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users) for the current Meta-side workflow.
+
+## Database and local development
+
+Generate and review the schema migration before applying it:
+
+```powershell
+npm run db:generate
+npm run db:migrate
+```
+
+Apply migrations through the project's normal release process; do not run production migrations as part of the Vercel build.
+
+Meta must be able to reach the webhook over public HTTPS. For local testing, expose the local Next.js server through a temporary HTTPS tunnel and configure that URL as the callback. Keep the tunnel private and remove it when testing is complete.
+
+Never commit Meta credentials, add them to client-side environment variables, or paste them into chat. Configure them directly in Vercel and local secret stores.
+
+## Operational notes
+
+- Webhook signatures are verified before parsing or processing the payload.
+- Duplicate transaction drafts are keyed by Meta's message ID and retained as idempotency records after expiry. Confirmation and transaction creation happen in one database statement to avoid duplicate financial records on webhook retries.
+- Webhook work is synchronous and intended for low-volume MVP use. Add a durable queue before using it for high-volume or latency-sensitive traffic.
+- Replies are sent through the Cloud API. Production use remains subject to Meta's business policies, access-token setup, and messaging rules.

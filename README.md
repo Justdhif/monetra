@@ -40,6 +40,10 @@ Monetra is a Next.js App Router project using TypeScript, Tailwind CSS, shadcn/u
 
 The home page is available at `http://localhost:3000`; Google sign-in is at `http://localhost:3000/login`; the health endpoint is `http://localhost:3000/api/health`.
 
+## WhatsApp Cloud API
+
+Monetra can receive transaction commands through the official WhatsApp Cloud API. Configure the Meta app, webhook, and server-only environment variables by following the [WhatsApp Cloud API setup guide](./docs/whatsapp-cloud-api-setup.md). The bot supports income and expense drafts and always requires an explicit confirmation before saving.
+
 ## PWA and offline behavior
 
 The app exposes a web manifest and registers a service worker. It caches the generic offline page and static, same-origin assets only. It does not cache API responses, authenticated pages, or private financial information. Offline transaction writes and private-data caching are intentionally not enabled.

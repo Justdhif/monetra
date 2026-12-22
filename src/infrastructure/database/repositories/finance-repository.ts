@@ -251,7 +251,10 @@ export async function createTransaction(
   return transaction;
 }
 
-async function validateTransaction(userId: string, input: TransactionInput) {
+export async function validateTransaction(
+  userId: string,
+  input: TransactionInput,
+) {
   if (
     input.type === "transfer" &&
     (!input.destinationAccountId ||

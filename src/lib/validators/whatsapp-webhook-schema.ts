@@ -1,0 +1,30 @@
+import { z } from "zod";
+
+const whatsappMessageSchema = z.object({
+  id: z.string().min(1).max(255),
+  from: z.string().min(1).max(80).regex(/^[A-Za-z0-9._-]+$/),
+  type: z.string().min(1).max(40),
+  text: z.object({ body: z.string().max(4096) }).optional(),
+});
+
+export const whatsappWebhookSchema = z.object({
+  object: z.literal("whatsapp_business_account"),
+  entry: z.array(
+    z.object({
+      changes: z.array(
+        z.object({
+          field: z.string(),
+          value: z.object({
+            metadata: z
+              .object({ phone_number_id: z.string().optional() })
+              .optional(),
+            messages: z.array(whatsappMessageSchema).optional(),
+          }),
+        }),
+      ),
+    }),
+  ),
+});
+
+export type WhatsAppWebhookPayload = z.infer<typeof whatsappWebhookSchema>;
+export type WhatsAppWebhookMessage = z.infer<typeof whatsappMessageSchema>;
