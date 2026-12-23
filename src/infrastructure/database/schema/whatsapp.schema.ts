@@ -275,7 +275,17 @@ export const whatsappAttachmentDrafts = pgTable(
   (table) => [
     check(
       "whatsapp_attachment_drafts_mime_check",
-      sql`${table.mimeType} IN ('image/jpeg', 'image/png', 'image/webp')`,
+      sql`${table.mimeType} IN (
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'audio/flac',
+        'audio/mp4',
+        'audio/mpeg',
+        'audio/ogg',
+        'audio/wav',
+        'audio/webm'
+      )`,
     ),
     index("whatsapp_attachment_drafts_sender_expiry_idx").on(
       table.senderId,

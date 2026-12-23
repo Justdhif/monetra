@@ -220,6 +220,22 @@ export function isWhatsAppAttachmentRequest(input: string) {
   return parseWhatsAppAttachmentIntent(input) !== null;
 }
 
+export function isWhatsAppPhotoAttachmentRequest(input: string) {
+  if (isWhatsAppAttachmentRequest(input)) return true;
+  return (
+    parseWhatsAppAttachmentIntent(input, true) !== null &&
+    /\b(?:tambah(?:kan|i)?|menambah(?:kan)?)\b.*\bke\s+transaksi\b/i.test(
+      input,
+    )
+  );
+}
+
+export function isWhatsAppMediaTranscriptionRequest(input: string) {
+  return /\b(?:transkrip(?:si(?:kan)?|kan)?|transcribe|scan|ocr|struk|nota|receipt|screenshot|voice[\s-]?note|rekaman|baca(?:kan)?\s+(?:struk|nota|foto|gambar|screenshot|audio|file)|catat(?:kan)?\s+(?:transaksi|ini)|proses(?:kan)?\s+(?:file|foto|gambar|audio))\b/i.test(
+    input,
+  );
+}
+
 function parseTransactionEntry(
   input: string,
 ): WhatsAppTransactionCommand | null {

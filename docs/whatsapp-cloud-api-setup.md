@@ -33,9 +33,19 @@ To add a transaction image, send a JPEG, PNG, or WebP photo and reply to that ph
 
 To replace an existing transaction image, send a photo with the caption `ganti lampiran <transaction-ref> <number>`, or reply to a photo with that text. The transaction list shows attachment references and attachment numbers in newest-first order. Monetra previews the replacement with confirmation buttons and retains the old image unless confirmation succeeds. Attachment requests are handled against the linked user's data directly rather than being sent to the natural-language finance assistant.
 
+## Transcribe receipts and voice notes
+
+Send a receipt or transaction screenshot with a natural-language caption such as `tolong transkripsikan dan catat transaksi ini`. You can also send the image without a caption, then reply to it with a request. For audio or a voice note, send the file first and reply to it with a request such as `transkripsikan dan catat transaksi ini`. Audio captions are also accepted when WhatsApp includes one.
+
+Monetra sends a processing status, reads image text with Groq's vision model, or transcribes Indonesian audio with Groq Whisper, then passes the recognized text to the finance assistant. If the details are sufficient, the bot shows the normal transaction preview with **Konfirmasi** and **Tolak**; it does not save a transaction before confirmation. If the amount, transaction type, or account is unclear, the assistant asks a follow-up instead of guessing. A failed or unsupported file gets a retry message.
+
+The temporary WhatsApp media reference expires after 10 minutes. Images are limited to 5 MB. Audio is limited to 25 MB and supports OGG, MP3, M4A, WAV, WebM, and FLAC; WhatsApp voice notes commonly use OGG/Opus. An image is treated as an existing-transaction attachment only when the request explicitly asks to add or replace an attachment, such as `tambahkan foto ini ke transaksi pemasukan 60 ribu`.
+
+The feature uses the existing server-side `GROQ_API_KEY`; it does not require another credential. Audio transcription uses `whisper-large-v3-turbo` with Indonesian selected, while image reading uses `qwen/qwen3.8-27b`; `GROQ_MODEL` continues to configure the text finance assistant. Media bytes are downloaded from Meta and sent to Groq for processing, and Monetra stores only the short-lived Meta media reference unless the user separately confirms saving an image as a transaction attachment. Review Groq's current privacy and data-retention terms before enabling this with real financial records.
+
 ## Natural-language assistant
 
-After a WhatsApp sender is linked, ordinary text messages except `.connect` and replies tied to a pending photo attachment are interpreted as natural-language requests by the Groq assistant. Photo attachment requests are matched deterministically against the linked user's transactions and do not rely on the assistant guessing a transaction. For example, `tadi baru dapat uang cash senilai 60 ribu` asks the assistant to prepare an income transaction preview.
+After a WhatsApp sender is linked, ordinary text messages except `.connect` and replies tied to a pending media draft are interpreted as natural-language requests by the Groq assistant. Photo attachment requests are matched deterministically against the linked user's transactions and do not rely on the assistant guessing a transaction. For example, `tadi baru dapat uang cash senilai 60 ribu` asks the assistant to prepare an income transaction preview.
 
 Configure these server-only environment variables:
 
@@ -113,5 +123,5 @@ Never commit Meta credentials, add them to client-side environment variables, or
 
 - Webhook signatures are verified before parsing or processing the payload.
 - Duplicate pending actions are keyed by Meta's message ID and retained as idempotency records after expiry. Confirmation, optional account creation, and transaction creation happen atomically to avoid duplicate financial records on webhook retries.
-- Webhook work is synchronous and intended for low-volume MVP use. Add a durable queue before using it for high-volume or latency-sensitive traffic.
+- Webhook work, including media transcription, is synchronous and intended for low-volume MVP use. Verify the Vercel function duration against Groq and Meta webhook time limits. Add a durable queue before using it for high-volume or latency-sensitive traffic.
 - Replies are sent through the Cloud API. Production use remains subject to Meta's business policies, access-token setup, and messaging rules.

@@ -70,5 +70,6 @@ WhatsApp Cloud API dapat digunakan untuk:
 - Mengelola budget
 - Meminta insight periode
 - Mengajukan pertanyaan finansial dan membuat draft perubahan dengan bahasa natural melalui Groq
+- Membaca struk/screenshot dan mentranskripsikan audio menjadi preview transaksi melalui Groq
 
 Setiap mutation finansial memerlukan preview dan konfirmasi eksplisit. Asisten hanya berjalan untuk nomor yang sudah terhubung, dan akses datanya dibatasi ke user yang terkait. Detail setup dan catatan privasi tersedia di [WhatsApp Cloud API Setup](./whatsapp-cloud-api-setup.md).

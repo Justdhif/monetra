@@ -17,6 +17,14 @@ const whatsappMessageSchema = z.object({
       caption: z.string().max(4096).optional(),
     })
     .optional(),
+  audio: z
+    .object({
+      id: z.string().min(1).max(255),
+      mime_type: z.string().min(1).max(100),
+      voice: z.boolean().optional(),
+      caption: z.string().max(4096).optional(),
+    })
+    .optional(),
   interactive: z
     .object({
       type: z.string().min(1).max(40),

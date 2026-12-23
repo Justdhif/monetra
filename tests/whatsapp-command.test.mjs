@@ -3,6 +3,8 @@ import { createHmac } from "node:crypto";
 import test from "node:test";
 import {
   isWhatsAppAttachmentRequest,
+  isWhatsAppMediaTranscriptionRequest,
+  isWhatsAppPhotoAttachmentRequest,
   parseWhatsAppAttachmentIntent,
   parseWhatsAppAttachmentReplacementCommand,
   parseWhatsAppActionButtonId,
@@ -17,6 +19,11 @@ import {
 } from "../src/lib/whatsapp-security.ts";
 import { whatsappWebhookSchema } from "../src/lib/validators/whatsapp-webhook-schema.ts";
 import { hasValidImageSignature } from "../src/lib/validators/attachment-validation.ts";
+import {
+  hasValidWhatsAppAudioSignature,
+  isSupportedWhatsAppAudioMimeType,
+  normalizeWhatsAppMediaMimeType,
+} from "../src/lib/validators/whatsapp-media-validation.ts";
 
 test("parses internal transaction proposals without converting money to numbers", () => {
   assert.deepEqual(parseWhatsAppActionCommand("bantuan"), { kind: "help" });
@@ -113,6 +120,39 @@ test("recognizes attachment requests before they reach the natural-language fina
   );
 });
 
+test("recognizes media transcription requests without treating ordinary finance reads as scans", () => {
+  assert.equal(isWhatsAppMediaTranscriptionRequest("tolong transkripkan"), true);
+  assert.equal(isWhatsAppMediaTranscriptionRequest("baca struk ini"), true);
+  assert.equal(
+    isWhatsAppMediaTranscriptionRequest("catat transaksi dari nota ini"),
+    true,
+  );
+  assert.equal(
+    isWhatsAppMediaTranscriptionRequest("tampilkan transaksi bulan ini"),
+    false,
+  );
+});
+
+test("keeps explicit photo attachment requests separate from media transcription", () => {
+  assert.equal(
+    isWhatsAppPhotoAttachmentRequest(
+      "tambahkan ke transaksi pemasukan 60 ribu",
+    ),
+    true,
+  );
+  assert.equal(
+    isWhatsAppPhotoAttachmentRequest(
+      "tambahkan foto ini untuk lampiran transaksi income senilai 60 ribu",
+    ),
+    true,
+  );
+  assert.equal(
+    isWhatsAppPhotoAttachmentRequest("tolong transkripsikan dan catat transaksi ini"),
+    false,
+  );
+  assert.equal(isWhatsAppPhotoAttachmentRequest("pemasukan 60 ribu"), false);
+});
+
 test("extracts exact transaction criteria from natural-language photo replies", () => {
   assert.deepEqual(
     parseWhatsAppAttachmentIntent(
@@ -191,6 +231,63 @@ test("validates WhatsApp image bytes against their declared image type", () => {
     hasValidImageSignature(new TextEncoder().encode("not an image"), "image/png"),
     false,
   );
+});
+
+test("normalizes and validates WhatsApp audio formats and signatures", () => {
+  assert.equal(
+    normalizeWhatsAppMediaMimeType("audio/ogg; codecs=opus"),
+    "audio/ogg",
+  );
+  assert.equal(
+    isSupportedWhatsAppAudioMimeType("audio/ogg; codecs=opus"),
+    true,
+  );
+  assert.equal(isSupportedWhatsAppAudioMimeType("audio/amr"), false);
+  assert.equal(
+    hasValidWhatsAppAudioSignature(
+      new TextEncoder().encode("OggS\u0000\u0002"),
+      "audio/ogg",
+    ),
+    true,
+  );
+  assert.equal(
+    hasValidWhatsAppAudioSignature(
+      new TextEncoder().encode("not audio"),
+      "audio/ogg",
+    ),
+    false,
+  );
+});
+
+test("accepts WhatsApp audio webhook payloads for voice notes", () => {
+  const parsed = whatsappWebhookSchema.safeParse({
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        changes: [
+          {
+            field: "messages",
+            value: {
+              metadata: { phone_number_id: "123" },
+              messages: [
+                {
+                  id: "wamid.audio",
+                  from: "628123456789",
+                  type: "audio",
+                  audio: {
+                    id: "media.audio",
+                    mime_type: "audio/ogg; codecs=opus",
+                    voice: true,
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(parsed.success, true);
 });
 
 test("parses all supported internal transaction proposals", () => {

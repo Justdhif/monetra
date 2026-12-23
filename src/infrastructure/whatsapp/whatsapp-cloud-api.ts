@@ -5,6 +5,11 @@ import {
   ALLOWED_ATTACHMENT_MIME_TYPES,
   MAX_ATTACHMENT_BYTES,
 } from "@/lib/validators/attachment-validation";
+import {
+  ALLOWED_WHATSAPP_AUDIO_MIME_TYPES,
+  MAX_WHATSAPP_AUDIO_BYTES,
+  normalizeWhatsAppMediaMimeType,
+} from "@/lib/validators/whatsapp-media-validation";
 
 type WhatsAppReplyButton = {
   id: string;
@@ -78,13 +83,13 @@ export class WhatsAppMediaError extends Error {
   }
 }
 
-async function readMediaBody(response: Response) {
+async function readMediaBody(response: Response, maxBytes: number) {
   const contentLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > MAX_ATTACHMENT_BYTES) {
-    throw new WhatsAppMediaError("WhatsApp image exceeds the size limit.");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new WhatsAppMediaError("WhatsApp media exceeds the size limit.");
   }
   if (!response.body) {
-    throw new WhatsAppMediaError("WhatsApp returned an empty image.");
+    throw new WhatsAppMediaError("WhatsApp returned empty media.");
   }
 
   const reader = response.body.getReader();
@@ -94,9 +99,9 @@ async function readMediaBody(response: Response) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_ATTACHMENT_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel();
-      throw new WhatsAppMediaError("WhatsApp image exceeds the size limit.");
+      throw new WhatsAppMediaError("WhatsApp media exceeds the size limit.");
     }
     chunks.push(value);
   }
@@ -110,7 +115,11 @@ async function readMediaBody(response: Response) {
   return body;
 }
 
-export async function downloadWhatsAppImage(mediaId: string) {
+async function downloadWhatsAppMedia(
+  mediaId: string,
+  allowedMimeTypes: Set<string>,
+  maxBytes: number,
+) {
   const env = getWhatsAppEnv();
   if (!env.configured || !env.accessToken) {
     throw new Error("WhatsApp Cloud API is not configured.");
@@ -135,19 +144,21 @@ export async function downloadWhatsAppImage(mediaId: string) {
     !("url" in metadata) ||
     typeof metadata.url !== "string" ||
     !("mime_type" in metadata) ||
-    typeof metadata.mime_type !== "string" ||
-    !ALLOWED_ATTACHMENT_MIME_TYPES.has(metadata.mime_type) ||
-    metadata.mime_type === "application/pdf"
+    typeof metadata.mime_type !== "string"
   ) {
-    throw new WhatsAppMediaError("WhatsApp image type is not supported.");
+    throw new WhatsAppMediaError("WhatsApp media type is not supported.");
+  }
+  const mimeType = normalizeWhatsAppMediaMimeType(metadata.mime_type);
+  if (!allowedMimeTypes.has(mimeType)) {
+    throw new WhatsAppMediaError("WhatsApp media type is not supported.");
   }
 
   if (
     "file_size" in metadata &&
     typeof metadata.file_size === "number" &&
-    metadata.file_size > MAX_ATTACHMENT_BYTES
+    metadata.file_size > maxBytes
   ) {
-    throw new WhatsAppMediaError("WhatsApp image exceeds the size limit.");
+    throw new WhatsAppMediaError("WhatsApp media exceeds the size limit.");
   }
 
   const mediaUrl = new URL(metadata.url);
@@ -174,12 +185,34 @@ export async function downloadWhatsAppImage(mediaId: string) {
     throw new WhatsAppApiError(mediaResponse.status);
   }
 
-  const body = await readMediaBody(mediaResponse);
+  const body = await readMediaBody(mediaResponse, maxBytes);
   if (!body.byteLength) {
-    throw new WhatsAppMediaError("WhatsApp returned an empty image.");
+    throw new WhatsAppMediaError("WhatsApp returned empty media.");
   }
 
-  return { body, mimeType: metadata.mime_type };
+  return { body, mimeType };
+}
+
+const allowedWhatsAppImageMimeTypes = new Set(
+  [...ALLOWED_ATTACHMENT_MIME_TYPES].filter((mimeType) =>
+    mimeType.startsWith("image/"),
+  ),
+);
+
+export async function downloadWhatsAppImage(mediaId: string) {
+  return downloadWhatsAppMedia(
+    mediaId,
+    allowedWhatsAppImageMimeTypes,
+    MAX_ATTACHMENT_BYTES,
+  );
+}
+
+export async function downloadWhatsAppAudio(mediaId: string) {
+  return downloadWhatsAppMedia(
+    mediaId,
+    ALLOWED_WHATSAPP_AUDIO_MIME_TYPES,
+    MAX_WHATSAPP_AUDIO_BYTES,
+  );
 }
 
 export async function sendWhatsAppText(waId: string, body: string) {
