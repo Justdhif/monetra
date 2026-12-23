@@ -48,6 +48,21 @@ const amountPattern = "\\d{1,15}(?:\\.\\d{1,4})?";
 const referencePattern = "(?:[a-f0-9]{8,32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})";
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
+export function parseWhatsAppAttachmentReplacementCommand(input: string) {
+  const match = input.trim().match(
+    new RegExp(
+      `^ganti\\s+lampiran\\s+(${referencePattern})\\s+([1-3])$`,
+      "i",
+    ),
+  );
+  if (!match) return null;
+
+  return {
+    reference: match[1],
+    attachmentNumber: Number(match[2]),
+  };
+}
+
 function parseTransactionEntry(input: string): WhatsAppTransactionCommand | null {
   const fields = input.split("|").map((field) => field.trim());
   const header = fields.shift() ?? "";

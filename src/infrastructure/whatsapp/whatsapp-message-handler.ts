@@ -10,8 +10,10 @@ import {
   getCategoryIncome,
   getCategorySpending,
   FinanceInputError,
+  getAttachmentsForTransactions,
   getReportTotals,
   getTransactions,
+  getTransactionAttachments,
   validateTransaction,
 } from "@/infrastructure/database/repositories/finance-repository";
 import {
@@ -23,22 +25,31 @@ import {
   createWhatsAppPendingAction,
   findWhatsAppTransactionsByReference,
   getWhatsAppConnectionBySender,
+  getWhatsAppPendingActionByCode,
   getWhatsAppPendingTransactionBySource,
   getWhatsAppProfileTimezone,
   getWhatsAppTransactionOptions,
   linkWhatsAppConnection,
 } from "@/infrastructure/database/repositories/whatsapp-repository";
 import {
+  downloadWhatsAppImage,
   sendWhatsAppText,
   sendWhatsAppTypingIndicator,
   WhatsAppApiError,
+  WhatsAppMediaError,
 } from "@/infrastructure/whatsapp/whatsapp-cloud-api";
+import {
+  deleteAttachmentObject,
+  StorageConfigurationError,
+  uploadAttachmentObject,
+} from "@/infrastructure/storage/neon-object-storage";
 import {
   answerWithGroqAgent,
   GroqAgentError,
 } from "@/infrastructure/whatsapp/groq-agent";
 import { divideMoneyByDays, formatMoney } from "@/lib/format-money";
 import {
+  parseWhatsAppAttachmentReplacementCommand,
   parseWhatsAppCommand,
   type WhatsAppBudgetCommand,
   type WhatsAppCommand,
@@ -51,6 +62,11 @@ import {
 import {
   createWhatsAppConfirmationCode,
 } from "@/lib/whatsapp-security";
+import {
+  hasValidImageSignature,
+  MAX_ATTACHMENT_BYTES,
+  sanitizeAttachmentFileName,
+} from "@/lib/validators/attachment-validation";
 import type {
   WhatsAppWebhookMessage,
   WhatsAppWebhookPayload,
@@ -71,6 +87,7 @@ const HELP_MESSAGE = [
   "akun — lihat akun aktif",
   "kategori masuk atau kategori keluar — lihat kategori",
   "transaksi [YYYY-MM] — lihat 10 transaksi terakhir atau bulan tertentu",
+  "Kirim foto dengan caption: ganti lampiran <ref> <nomor>",
   "masuk 5000000 | Salary | Bank | gaji",
   "keluar 25000 | Food | Cash | makan siang",
   "transfer 100000 | Bank | Cash | pindah tunai",
@@ -346,6 +363,11 @@ function formatPendingAction(
       `Sebelum:\n${formatTransactionDetails(action.before)}`,
       `Menjadi:\n${formatTransactionDetails(action.after)}`,
     );
+    if (action.attachmentReplacement) {
+      preview.push(
+        `Lampiran nomor ${action.attachmentReplacement.attachmentNumber} akan diganti dengan foto yang dikirim.`,
+      );
+    }
   } else if (action.kind === "transaction-delete") {
     preview.push(formatTransactionDetails(action.before));
     if (action.before.attachmentCount) {
@@ -650,6 +672,89 @@ async function handleTransactionDelete(
   });
 }
 
+async function handleAttachmentReplacementRequest(
+  userId: string,
+  waId: string,
+  messageId: string,
+  caption: string,
+  mediaId: string,
+  sourceMimeType: string,
+): Promise<string> {
+  const command = parseWhatsAppAttachmentReplacementCommand(caption);
+  if (!command) {
+    return "Tambahkan caption dengan format: ganti lampiran <ref> <nomor>.";
+  }
+  if (
+    sourceMimeType !== "image/jpeg" &&
+    sourceMimeType !== "image/png" &&
+    sourceMimeType !== "image/webp"
+  ) {
+    return "Format foto tidak didukung. Kirim JPEG, PNG, atau WebP.";
+  }
+
+  const resolved = await resolveTransactionReference(userId, command.reference);
+  if ("error" in resolved) return resolved.error;
+
+  const attachments = await getTransactionAttachments(
+    userId,
+    resolved.match.id,
+  );
+  const attachment = attachments[command.attachmentNumber - 1];
+  if (!attachment) {
+    return `Lampiran nomor ${command.attachmentNumber} tidak ditemukan. Kirim transaksi untuk melihat nomor lampirannya.`;
+  }
+  if (!attachment.mimeType.startsWith("image/")) {
+    return "Hanya lampiran gambar yang dapat diganti melalui WhatsApp.";
+  }
+
+  const parsed = transactionSchema.safeParse({
+    type: resolved.match.type,
+    amount: resolved.match.amount,
+    accountId: resolved.match.accountId,
+    destinationAccountId: resolved.match.destinationAccountId ?? "",
+    categoryId: resolved.match.categoryId ?? "",
+    adjustmentDirection: resolved.match.adjustmentDirection ?? "",
+    description: resolved.match.description ?? "",
+    occurredAt: resolved.match.occurredAt.toISOString().slice(0, 10),
+  });
+  if (!parsed.success) {
+    return "Data transaksi tidak lagi valid. Perbarui transaksi di Monetra sebelum mengganti lampirannya.";
+  }
+
+  const action: Extract<
+    WhatsAppPendingActionPayload,
+    { kind: "transaction-update" }
+  > = {
+    kind: "transaction-update",
+    transactionId: resolved.match.id,
+    input: {
+      type: parsed.data.type,
+      amount: parsed.data.amount,
+      accountId: parsed.data.accountId,
+      destinationAccountId: parsed.data.destinationAccountId || undefined,
+      categoryId: parsed.data.categoryId || undefined,
+      adjustmentDirection:
+        parsed.data.adjustmentDirection === ""
+          ? undefined
+          : parsed.data.adjustmentDirection,
+      description: parsed.data.description || undefined,
+      occurredAt: new Date(
+        `${parsed.data.occurredAt}T00:00:00.000Z`,
+      ).toISOString(),
+    },
+    before: resolved.before,
+    after: resolved.before,
+    attachmentReplacement: {
+      attachmentId: attachment.id,
+      attachmentNumber: command.attachmentNumber,
+      previousStorageKey: attachment.storageKey,
+      mediaId,
+      mimeType: sourceMimeType,
+    },
+  };
+  return createPendingActionReply(userId, waId, messageId, action);
+}
+
 async function handleTransactionList(userId: string, month?: string) {
   const filters: { start?: Date; end?: Date; page: number } = { page: 1 };
   if (month) {
@@ -664,6 +769,18 @@ async function handleTransactionList(userId: string, month?: string) {
       : "Belum ada transaksi. Tambahkan dengan perintah MASUK, KELUAR, TRANSFER, atau KOREKSI.";
   }
 
+  const attachments = await getAttachmentsForTransactions(
+    userId,
+    transactions.map((transaction) => transaction.id),
+  );
+  const attachmentNamesByTransaction = new Map<string, string[]>();
+  for (const attachment of attachments) {
+    const names =
+      attachmentNamesByTransaction.get(attachment.transactionId) ?? [];
+    names.push(attachment.fileName);
+    attachmentNamesByTransaction.set(attachment.transactionId, names);
+  }
+
   const lines = transactions.slice(0, 10).map((transaction) => {
     const identity = `#${transaction.id.slice(0, 8).toUpperCase()}`;
     const detail =
@@ -672,9 +789,35 @@ async function handleTransactionList(userId: string, month?: string) {
         : [transaction.categoryName, transaction.accountName]
             .filter(Boolean)
             .join(" · ");
-    return `${identity} ${transaction.occurredAt.toISOString().slice(0, 10)} · ${transactionTypeLabel(transaction.type)} ${formatMoney(transaction.amount, transaction.currency)} · ${detail}${transaction.description ? ` · ${transaction.description}` : ""}`;
+    const attachmentNames =
+      attachmentNamesByTransaction.get(transaction.id) ?? [];
+    const attachmentLabel = attachmentNames.length
+      ? ` · Lampiran: ${attachmentNames
+          .map((fileName, index) => {
+            const displayName =
+              fileName.length > 32 ? `${fileName.slice(0, 29)}...` : fileName;
+            return `${index + 1}. ${displayName}`;
+          })
+          .join(", ")}`
+      : "";
+    const description =
+      transaction.description && transaction.description.length > 80
+        ? `${transaction.description.slice(0, 77)}...`
+        : transaction.description;
+    return `${identity} ${transaction.occurredAt.toISOString().slice(0, 10)} · ${transactionTypeLabel(transaction.type)} ${formatMoney(transaction.amount, transaction.currency)} · ${detail}${description ? ` · ${description}` : ""}${attachmentLabel}`;
   });
-  return `Transaksi${month ? ` ${month}` : " terbaru"}:\n${lines.join("\n")}`;
+  const header = `Transaksi${month ? ` ${month}` : " terbaru"}:`;
+  const includedLines: string[] = [];
+  let response = header;
+  for (const line of lines) {
+    if (response.length + line.length + 1 > 3900) {
+      includedLines.push("...daftar dipotong.");
+      break;
+    }
+    includedLines.push(line);
+    response += `\n${line}`;
+  }
+  return `${header}\n${includedLines.join("\n")}`;
 }
 
 async function resolveBudgetReference(
@@ -1131,11 +1274,109 @@ async function handleLinkedCommand(
 
   if (command.kind === "confirm") {
     try {
-      const actionResult = await confirmWhatsAppPendingAction(
+      const pendingAction = await getWhatsAppPendingActionByCode(
         waId,
         command.code,
-        messageId,
       );
+      let actionResult:
+        | Awaited<ReturnType<typeof confirmWhatsAppPendingAction>>
+        | undefined;
+
+      if (
+        pendingAction?.status === "pending" &&
+        pendingAction.action.kind === "transaction-update" &&
+        pendingAction.action.attachmentReplacement
+      ) {
+        const replacement = pendingAction.action.attachmentReplacement;
+        const downloaded = await downloadWhatsAppImage(replacement.mediaId);
+        if (
+          downloaded.mimeType !== replacement.mimeType ||
+          downloaded.body.byteLength > MAX_ATTACHMENT_BYTES ||
+          !hasValidImageSignature(downloaded.body, downloaded.mimeType)
+        ) {
+          return "Foto tidak valid atau formatnya berubah. Kirim ulang foto dengan format JPEG, PNG, atau WebP.";
+        }
+
+        const extension =
+          downloaded.mimeType === "image/jpeg"
+            ? "jpg"
+            : downloaded.mimeType === "image/png"
+              ? "png"
+              : "webp";
+        const fileName = sanitizeAttachmentFileName(
+          `whatsapp-image.${extension}`,
+        );
+        const storageKey = `users/${pendingAction.userId}/transactions/${pendingAction.action.transactionId}/${randomUUID()}-${fileName}`;
+
+        try {
+          await uploadAttachmentObject({
+            key: storageKey,
+            body: downloaded.body,
+            contentType: downloaded.mimeType,
+          });
+        } catch (error) {
+          if (error instanceof StorageConfigurationError) {
+            return error.message;
+          }
+          console.error("Failed to upload confirmed WhatsApp image.", {
+            errorName: error instanceof Error ? error.name : "UnknownError",
+          });
+          return "Tidak dapat menyimpan foto saat ini. Coba konfirmasi lagi.";
+        }
+
+        try {
+          actionResult = await confirmWhatsAppPendingAction(
+            waId,
+            command.code,
+            messageId,
+            {
+              storageKey,
+              fileName,
+              mimeType: downloaded.mimeType,
+              fileSize: downloaded.body.byteLength,
+            },
+          );
+        } catch (error) {
+          try {
+            await deleteAttachmentObject(storageKey);
+          } catch (cleanupError) {
+            console.error(
+              "Failed to clean up an uncommitted WhatsApp image.",
+              { key: storageKey, error: cleanupError },
+            );
+          }
+          throw error;
+        }
+
+        if (actionResult === "confirmed") {
+          try {
+            await deleteAttachmentObject(replacement.previousStorageKey);
+          } catch (error) {
+            console.error("Failed to remove replaced WhatsApp image.", {
+              key: replacement.previousStorageKey,
+              error,
+            });
+            return "Foto transaksi berhasil diganti, tetapi foto lama belum dapat dihapus dari penyimpanan.";
+          }
+          return "Foto transaksi berhasil diganti di Monetra.";
+        }
+
+        try {
+          await deleteAttachmentObject(storageKey);
+        } catch (error) {
+          console.error("Failed to clean up an unused WhatsApp image.", {
+            key: storageKey,
+            error,
+          });
+        }
+      } else {
+        actionResult = await confirmWhatsAppPendingAction(
+          waId,
+          command.code,
+          messageId,
+        );
+      }
+
       if (actionResult === "confirmed") {
         return "Perubahan berhasil diterapkan di Monetra.";
       }
@@ -1170,6 +1411,15 @@ async function handleLinkedCommand(
       if (error instanceof FinanceInputError) {
         return "Akun, kategori, atau budget berubah sebelum konfirmasi. Periksa data lalu buat perintah baru.";
       }
+      if (error instanceof WhatsAppMediaError) {
+        return "Foto tidak dapat diunduh atau tidak memenuhi batas ukuran 5 MB.";
+      }
+      if (error instanceof WhatsAppApiError) {
+        console.error("WhatsApp image download failed.", {
+          status: error.status,
+        });
+        return "Tidak dapat mengambil foto dari WhatsApp saat ini. Coba lagi nanti.";
+      }
       throw error;
     }
   }
@@ -1200,10 +1450,32 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
     return;
   }
 
+  if (message.type === "image" && message.image) {
+    try {
+      await sendWhatsAppTypingIndicator(message.id);
+    } catch (error) {
+      console.warn("WhatsApp typing indicator failed; continuing to reply.", {
+        status: error instanceof WhatsAppApiError ? error.status : undefined,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+
+    const reply = await handleAttachmentReplacementRequest(
+      connection.userId,
+      message.from,
+      message.id,
+      message.image.caption ?? "",
+      message.image.id,
+      message.image.mime_type,
+    );
+    await sendWhatsAppText(message.from, reply);
+    return;
+  }
+
   if (message.type !== "text" || !message.text?.body) {
     await sendWhatsAppText(
       message.from,
-      "Saat ini bot hanya menerima pesan teks. Kirim bantuan untuk melihat format perintah.",
+      "Bot menerima pesan teks dan foto untuk mengganti lampiran transaksi. Kirim bantuan untuk melihat format perintah.",
     );
     return;
   }

@@ -18,6 +18,7 @@ akun
 kategori masuk
 kategori keluar
 transaksi [YYYY-MM]
+ganti lampiran <transaction-ref> <1-3>
 masuk 5000000 | Salary | Bank | gaji
 keluar 25000 | Food | Cash | makan siang
 transfer 100000 | Bank | Cash | pindah tunai
@@ -38,6 +39,8 @@ batal <confirmation-code>
 Command names are case-insensitive, but lowercase is the documented and recommended format. Category and account names must match active Monetra records and must not contain the `|` separator. Amounts use digits and an optional decimal point with up to four fractional digits; do not include thousands separators. Income, expense, transfer, and balance-adjustment commands are supported. Transfers require distinct active accounts in the same currency; adjustments require `naik` or `turun`. New transactions default to the date in the user's Monetra time zone. Transaction and budget references are the first eight characters of their IDs shown by `transaksi` and `budget`; use the full ID if a reference is ambiguous.
 
 Every financial change shows a preview and must be confirmed within 15 minutes before Monetra applies it. This includes transaction creation, edits, and deletion, and budget creation, edits, and deletion. `bantuan` returns the complete command list. `insight` summarizes income, expenses, cash flow, category leaders, recent weekly trends, and active budgets for the selected period. Linking codes expire after 10 minutes and are single-use. Unlink a sender from the Profile page.
+
+To replace a transaction image, send a JPEG, PNG, or WebP photo with the caption `ganti lampiran <transaction-ref> <number>`. The transaction list shows attachment numbers in newest-first order. Monetra previews the target and asks for confirmation; the existing image is retained unless the confirmation succeeds. WhatsApp replacements are limited to 5 MB.
 
 ## Natural-language assistant
 

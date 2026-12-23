@@ -68,6 +68,13 @@ export type WhatsAppPendingActionPayload =
       input: WhatsAppTransactionInput;
       before: WhatsAppTransactionPreview;
       after: WhatsAppTransactionPreview;
+      attachmentReplacement?: {
+        attachmentId: string;
+        attachmentNumber: number;
+        previousStorageKey: string;
+        mediaId: string;
+        mimeType: string;
+      };
     }
   | {
       kind: "transaction-delete";

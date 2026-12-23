@@ -66,6 +66,7 @@ export function TransactionSheet({
   const attachmentPanel = transaction ? (
     <TransactionAttachments
       initialAttachments={attachments}
+      key={attachments.map((attachment) => attachment.id).join(":")}
       transactionId={transaction.id}
     />
   ) : undefined;

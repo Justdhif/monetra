@@ -372,40 +372,150 @@ export async function updateTransaction(
   userId: string,
   transactionId: string,
   input: TransactionInput,
-) {
-  const [existing] = await db
-    .select({ id: transactions.id })
-    .from(transactions)
-    .where(
-      and(eq(transactions.id, transactionId), eq(transactions.userId, userId)),
-    )
-    .limit(1);
-
-  if (!existing) {
-    throw new FinanceInputError("Transaction was not found.");
-  }
-
+  attachmentChanges?: {
+    additions: Array<{
+      storageKey: string;
+      fileName: string;
+      mimeType: string;
+      fileSize: number;
+    }>;
+    replacements: Array<{
+      attachmentId: string;
+      storageKey: string;
+      fileName: string;
+      mimeType: string;
+      fileSize: number;
+    }>;
+    deletions: string[];
+  },
+): Promise<string[]> {
   const categoryId = await validateTransaction(userId, input);
-  const [updated] = await db
-    .update(transactions)
-    .set({
-      accountId: input.accountId,
-      destinationAccountId: input.destinationAccountId ?? null,
-      categoryId,
-      type: input.type,
-      amount: input.amount,
-      adjustmentDirection: input.adjustmentDirection ?? null,
-      description: input.description || null,
-      occurredAt: input.occurredAt,
-    })
-    .where(
-      and(eq(transactions.id, transactionId), eq(transactions.userId, userId)),
-    )
-    .returning({ id: transactions.id });
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(
+        and(eq(transactions.id, transactionId), eq(transactions.userId, userId)),
+      )
+      .for("update")
+      .limit(1);
 
-  if (!updated) {
-    throw new FinanceInputError("Transaction could not be updated.");
-  }
+    if (!existing) {
+      throw new FinanceInputError("Transaction was not found.");
+    }
+
+    const [updated] = await tx
+      .update(transactions)
+      .set({
+        accountId: input.accountId,
+        destinationAccountId: input.destinationAccountId ?? null,
+        categoryId,
+        type: input.type,
+        amount: input.amount,
+        adjustmentDirection: input.adjustmentDirection ?? null,
+        description: input.description || null,
+        occurredAt: input.occurredAt,
+      })
+      .where(
+        and(eq(transactions.id, transactionId), eq(transactions.userId, userId)),
+      )
+      .returning({ id: transactions.id });
+
+    if (!updated) {
+      throw new FinanceInputError("Transaction could not be updated.");
+    }
+    if (!attachmentChanges) return [];
+
+    const existingAttachments = await tx
+      .select({
+        id: transactionAttachments.id,
+        storageKey: transactionAttachments.storageKey,
+        mimeType: transactionAttachments.mimeType,
+      })
+      .from(transactionAttachments)
+      .where(
+        and(
+          eq(transactionAttachments.userId, userId),
+          eq(transactionAttachments.transactionId, transactionId),
+        ),
+      )
+      .for("update");
+    const attachmentsById = new Map(
+      existingAttachments.map((attachment) => [attachment.id, attachment]),
+    );
+    const replacementIds = attachmentChanges.replacements.map(
+      ({ attachmentId }) => attachmentId,
+    );
+    const requestedIds = [
+      ...replacementIds,
+      ...attachmentChanges.deletions,
+    ];
+
+    if (
+      new Set(requestedIds).size !== requestedIds.length ||
+      requestedIds.some((id) => !attachmentsById.has(id)) ||
+      attachmentChanges.replacements.some(
+        ({ attachmentId, mimeType }) =>
+          !attachmentsById.get(attachmentId)?.mimeType.startsWith("image/") ||
+          !mimeType.startsWith("image/"),
+      )
+    ) {
+      throw new FinanceInputError(
+        "One or more attachments changed. Refresh the transaction and try again.",
+      );
+    }
+
+    const nextAttachmentCount =
+      existingAttachments.length -
+      attachmentChanges.deletions.length +
+      attachmentChanges.additions.length;
+    if (nextAttachmentCount > 3) {
+      throw new FinanceInputError(
+        "A transaction can have at most 3 attachments.",
+      );
+    }
+
+    const changedIds = [...replacementIds, ...attachmentChanges.deletions];
+    const previousStorageKeys: string[] = [];
+    if (changedIds.length) {
+      const deletedAttachments = await tx
+        .delete(transactionAttachments)
+        .where(
+          and(
+            eq(transactionAttachments.userId, userId),
+            eq(transactionAttachments.transactionId, transactionId),
+            inArray(transactionAttachments.id, changedIds),
+          ),
+        )
+        .returning({ storageKey: transactionAttachments.storageKey });
+      previousStorageKeys.push(
+        ...deletedAttachments.map(({ storageKey }) => storageKey),
+      );
+    }
+
+    const newAttachments = [
+      ...attachmentChanges.additions,
+      ...attachmentChanges.replacements.map(
+        ({ storageKey, fileName, mimeType, fileSize }) => ({
+          storageKey,
+          fileName,
+          mimeType,
+          fileSize,
+        }),
+      ),
+    ];
+    if (newAttachments.length) {
+      await tx.insert(transactionAttachments).values(
+        newAttachments.map((attachment) => ({
+          userId,
+          transactionId,
+          ...attachment,
+        })),
+      );
+    }
+
+    return previousStorageKeys;
+  });
 }
 
 export async function deleteTransaction(userId: string, transactionId: string) {
@@ -1592,7 +1702,37 @@ export async function getAttachmentsForTransactions(
         inArray(transactionAttachments.transactionId, transactionIds),
       ),
     )
-    .orderBy(desc(transactionAttachments.createdAt));
+    .orderBy(
+      desc(transactionAttachments.createdAt),
+      desc(transactionAttachments.id),
+    );
+}
+
+export async function getTransactionAttachments(
+  userId: string,
+  transactionId: string,
+) {
+  return db
+    .select({
+      id: transactionAttachments.id,
+      transactionId: transactionAttachments.transactionId,
+      storageKey: transactionAttachments.storageKey,
+      fileName: transactionAttachments.fileName,
+      mimeType: transactionAttachments.mimeType,
+      fileSize: transactionAttachments.fileSize,
+      createdAt: transactionAttachments.createdAt,
+    })
+    .from(transactionAttachments)
+    .where(
+      and(
+        eq(transactionAttachments.userId, userId),
+        eq(transactionAttachments.transactionId, transactionId),
+      ),
+    )
+    .orderBy(
+      desc(transactionAttachments.createdAt),
+      desc(transactionAttachments.id),
+    );
 }
 
 export async function getAttachmentById(userId: string, attachmentId: string) {

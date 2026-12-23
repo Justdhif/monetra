@@ -214,6 +214,32 @@ export async function getWhatsAppPendingActionBySource(
   return pending ?? null;
 }
 
+export async function getWhatsAppPendingActionByCode(
+  senderId: string,
+  code: string,
+) {
+  const [pending] = await db
+    .select({
+      userId: whatsappPendingActions.userId,
+      action: whatsappPendingActions.payload,
+      status: whatsappPendingActions.status,
+      expiresAt: whatsappPendingActions.expiresAt,
+    })
+    .from(whatsappPendingActions)
+    .where(
+      and(
+        eq(whatsappPendingActions.senderId, senderId),
+        eq(
+          whatsappPendingActions.confirmationCodeHash,
+          hashWhatsAppToken(code),
+        ),
+      ),
+    )
+    .limit(1);
+
+  return pending ?? null;
+}
+
 export async function createWhatsAppPendingAction(
   userId: string,
   senderId: string,
@@ -611,6 +637,12 @@ async function executeWhatsAppPendingAction(
   senderId: string,
   confirmationMessageId: string,
   action: WhatsAppPendingActionPayload,
+  attachmentUpload?: {
+    storageKey: string;
+    fileName: string;
+    mimeType: string;
+    fileSize: number;
+  },
 ) {
   const candidate = sql`
     candidate AS MATERIALIZED (
@@ -694,6 +726,72 @@ async function executeWhatsAppPendingAction(
   }
 
   if (action.kind === "transaction-update") {
+    if (action.attachmentReplacement) {
+      if (!attachmentUpload) {
+        throw new Error(
+          "WhatsApp attachment replacement is missing its upload.",
+        );
+      }
+
+      return db.execute(sql`
+        WITH ${candidate},
+        transaction_target AS MATERIALIZED (
+          SELECT target.id
+          FROM transactions target
+          JOIN candidate c ON target.user_id = c.user_id
+          WHERE c.action_type = 'transaction-update'
+            AND target.id = (c.payload->>'transactionId')::uuid
+          FOR UPDATE OF target
+        ),
+        attachment_target AS MATERIALIZED (
+          SELECT
+            attachment.id,
+            attachment.user_id,
+            attachment.transaction_id
+          FROM transaction_attachments attachment
+          JOIN candidate c
+            ON c.action_type = 'transaction-update'
+           AND c.payload ? 'attachmentReplacement'
+          JOIN transaction_target transaction_row
+            ON attachment.transaction_id = transaction_row.id
+          WHERE attachment.id = (c.payload->'attachmentReplacement'->>'attachmentId')::uuid
+            AND attachment.user_id = c.user_id
+            AND attachment.storage_key = c.payload->'attachmentReplacement'->>'previousStorageKey'
+            AND attachment.mime_type LIKE 'image/%'
+          FOR UPDATE OF attachment
+        ),
+        deleted_attachment AS (
+          DELETE FROM transaction_attachments attachment
+          USING attachment_target existing
+          WHERE attachment.id = existing.id
+          RETURNING attachment.user_id, attachment.transaction_id
+        ),
+        attachment_mutation AS (
+          INSERT INTO transaction_attachments (
+            user_id, transaction_id, storage_key, file_name, mime_type, file_size
+          )
+          SELECT
+            existing.user_id,
+            existing.transaction_id,
+            ${attachmentUpload.storageKey},
+            ${attachmentUpload.fileName},
+            ${attachmentUpload.mimeType},
+            ${attachmentUpload.fileSize}
+          FROM deleted_attachment existing
+          RETURNING id
+        ),
+        completed AS (
+          UPDATE whatsapp_pending_actions pending
+          SET status = 'confirmed',
+              confirmation_message_id = ${confirmationMessageId}
+          FROM candidate c, transaction_target, attachment_mutation
+          WHERE pending.id = c.id
+          RETURNING pending.id
+        )
+        SELECT id FROM completed
+      `);
+    }
+
     return db.execute(sql`
       WITH ${candidate},
       mutation AS (
@@ -886,6 +984,12 @@ export async function confirmWhatsAppPendingAction(
   senderId: string,
   code: string,
   confirmationMessageId: string,
+  attachmentUpload?: {
+    storageKey: string;
+    fileName: string;
+    mimeType: string;
+    fileSize: number;
+  },
 ): Promise<
   "confirmed" | "already-confirmed" | "expired" | "invalid" | "not-found" | "stale"
 > {
@@ -916,7 +1020,8 @@ export async function confirmWhatsAppPendingAction(
 
   if (
     pending.payload.kind === "transaction-create" ||
-    pending.payload.kind === "transaction-update"
+    (pending.payload.kind === "transaction-update" &&
+      !pending.payload.attachmentReplacement)
   ) {
     const { input } = pending.payload;
     await validateTransaction(pending.userId, {
@@ -930,6 +1035,10 @@ export async function confirmWhatsAppPendingAction(
     senderId,
     confirmationMessageId,
     pending.payload,
+    pending.payload.kind === "transaction-update" &&
+      pending.payload.attachmentReplacement
+      ? attachmentUpload
+      : undefined,
   );
 
   if (result.rows.length) {

@@ -30,6 +30,7 @@ interface PreviewEntry {
   id: string;
   file: File;
   previewUrl: string | null;
+  replacementForAttachmentId?: string;
 }
 
 interface ExistingAttachment {
@@ -69,6 +70,7 @@ export function AttachmentDropzone({
   isUploading = false,
   existingAttachments = [],
   deletingAttachmentId,
+  deferChanges = false,
   onDeleteExisting,
   onReplaceExisting,
   onFilesSelected,
@@ -79,6 +81,7 @@ export function AttachmentDropzone({
   isUploading?: boolean;
   existingAttachments?: ExistingAttachment[];
   deletingAttachmentId?: string | null;
+  deferChanges?: boolean;
   onDeleteExisting?: (attachmentId: string) => void;
   onReplaceExisting?: (
     attachmentId: string,
@@ -88,6 +91,7 @@ export function AttachmentDropzone({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
+  const replacementFormInputRef = useRef<HTMLInputElement>(null);
   const replaceTargetRef = useRef<ImagePreview | null>(null);
   const nextIdRef = useRef(0);
   const previewUrlsRef = useRef(new Set<string>());
@@ -97,20 +101,32 @@ export function AttachmentDropzone({
   const [isDragging, setIsDragging] = useState(false);
   const [previewVersion, setPreviewVersion] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const displayedCount = attachmentCount ?? entries.length;
+  const displayedCount =
+    attachmentCount === undefined
+      ? entries.length
+      : attachmentCount +
+        entries.filter((entry) => !entry.replacementForAttachmentId).length;
   const remainingSlots = MAX_ATTACHMENTS_PER_TRANSACTION - displayedCount;
   const imagePreviews: ImagePreview[] = [
     ...existingAttachments
       .filter((attachment) => attachment.mimeType.startsWith("image/"))
-      .map((attachment) => ({
-        id: `existing-${attachment.id}`,
-        fileName: attachment.fileName,
-        src: `/api/attachments/${attachment.id}?preview=${previewVersion}`,
-        isExisting: true,
-        attachmentId: attachment.id,
-      })),
+      .map((attachment) => {
+        const replacement = entries.find(
+          (entry) =>
+            entry.replacementForAttachmentId === attachment.id,
+        );
+        return {
+          id: `existing-${attachment.id}`,
+          fileName: replacement?.file.name ?? attachment.fileName,
+          src:
+            replacement?.previewUrl ??
+            `/api/attachments/${attachment.id}?preview=${previewVersion}`,
+          isExisting: true,
+          attachmentId: attachment.id,
+        };
+      }),
     ...entries.flatMap((entry) =>
-      entry.previewUrl
+      entry.previewUrl && !entry.replacementForAttachmentId
         ? [
             {
               id: entry.id,
@@ -196,7 +212,15 @@ export function AttachmentDropzone({
     setEntries(nextEntries);
     syncInputFiles(
       inputRef.current,
-      nextEntries.map((entry) => entry.file),
+      nextEntries
+        .filter((entry) => !entry.replacementForAttachmentId)
+        .map((entry) => entry.file),
+    );
+    syncInputFiles(
+      replacementFormInputRef.current,
+      nextEntries
+        .filter((entry) => entry.replacementForAttachmentId)
+        .map((entry) => entry.file),
     );
   }
 
@@ -212,7 +236,21 @@ export function AttachmentDropzone({
     setEntries(nextEntries);
     syncInputFiles(
       inputRef.current,
-      nextEntries.map((entry) => entry.file),
+      nextEntries
+        .filter((entry) => !entry.replacementForAttachmentId)
+        .map((entry) => entry.file),
+    );
+    syncInputFiles(
+      replacementFormInputRef.current,
+      nextEntries
+        .filter((entry) => entry.replacementForAttachmentId)
+        .map((entry) => entry.file),
+    );
+    syncInputFiles(
+      replacementFormInputRef.current,
+      nextEntries
+        .filter((entry) => entry.replacementForAttachmentId)
+        .map((entry) => entry.file),
     );
   }
 
@@ -226,6 +264,7 @@ export function AttachmentDropzone({
     }
     setEntries([]);
     syncInputFiles(inputRef.current, []);
+    syncInputFiles(replacementFormInputRef.current, []);
   }
 
   function chooseReplacement() {
@@ -254,7 +293,42 @@ export function AttachmentDropzone({
     setErrorMessage(null);
 
     if (target.isExisting) {
-      if (!target.attachmentId || !onReplaceExisting) return;
+      if (!target.attachmentId) return;
+      if (deferChanges) {
+        const previewUrl = URL.createObjectURL(file);
+        previewUrlsRef.current.add(previewUrl);
+        const previousReplacement = entries.find(
+          (entry) =>
+            entry.replacementForAttachmentId === target.attachmentId,
+        );
+        if (previousReplacement?.previewUrl) {
+          previewUrlsRef.current.delete(previousReplacement.previewUrl);
+          URL.revokeObjectURL(previousReplacement.previewUrl);
+        }
+        const replacement: PreviewEntry = {
+          id: `replacement-${target.attachmentId}`,
+          file,
+          previewUrl,
+          replacementForAttachmentId: target.attachmentId,
+        };
+        const nextEntries = previousReplacement
+          ? entries.map((entry) =>
+              entry.replacementForAttachmentId === target.attachmentId
+                ? replacement
+                : entry,
+            )
+          : [...entries, replacement];
+        setEntries(nextEntries);
+        syncInputFiles(
+          replacementFormInputRef.current,
+          nextEntries
+            .filter((entry) => entry.replacementForAttachmentId)
+            .map((entry) => entry.file),
+        );
+        setSelectedPreviewId(`existing-${target.attachmentId}`);
+        return;
+      }
+      if (!onReplaceExisting) return;
       const replacementId = await onReplaceExisting(target.attachmentId, file);
       if (replacementId) {
         setSelectedPreviewId(`existing-${replacementId}`);
@@ -281,7 +355,9 @@ export function AttachmentDropzone({
     setEntries(nextEntries);
     syncInputFiles(
       inputRef.current,
-      nextEntries.map((candidate) => candidate.file),
+      nextEntries
+        .filter((candidate) => !candidate.replacementForAttachmentId)
+        .map((candidate) => candidate.file),
     );
     setSelectedPreviewId(entry.id);
   }
@@ -292,6 +368,28 @@ export function AttachmentDropzone({
     if (selectedPreview.isExisting) {
       if (selectedPreview.attachmentId) {
         onDeleteExisting?.(selectedPreview.attachmentId);
+        const nextEntries = entries.filter(
+          (entry) =>
+            entry.replacementForAttachmentId !== selectedPreview.attachmentId,
+        );
+        if (nextEntries.length !== entries.length) {
+          const removedEntry = entries.find(
+            (entry) =>
+              entry.replacementForAttachmentId ===
+              selectedPreview.attachmentId,
+          );
+          if (removedEntry?.previewUrl) {
+            previewUrlsRef.current.delete(removedEntry.previewUrl);
+            URL.revokeObjectURL(removedEntry.previewUrl);
+          }
+          setEntries(nextEntries);
+          syncInputFiles(
+            replacementFormInputRef.current,
+            nextEntries
+              .filter((entry) => entry.replacementForAttachmentId)
+              .map((entry) => entry.file),
+          );
+        }
       }
       return;
     }
@@ -442,7 +540,9 @@ export function AttachmentDropzone({
                 className="w-full justify-start"
                 disabled={
                   isUploading ||
-                  (selectedPreview.isExisting && !onReplaceExisting)
+                  (selectedPreview.isExisting &&
+                    !deferChanges &&
+                    !onReplaceExisting)
                 }
                 onClick={chooseReplacement}
                 type="button"
@@ -485,6 +585,28 @@ export function AttachmentDropzone({
         tabIndex={-1}
         type="file"
       />
+      {deferChanges ? (
+        <>
+          <Input
+            className="sr-only h-px w-px min-w-0 -m-px p-0"
+            multiple
+            name="replacementFiles"
+            ref={replacementFormInputRef}
+            tabIndex={-1}
+            type="file"
+          />
+          {entries
+            .filter((entry) => entry.replacementForAttachmentId)
+            .map((entry) => (
+              <input
+                key={entry.replacementForAttachmentId}
+                name="replacementAttachmentIds"
+                type="hidden"
+                value={entry.replacementForAttachmentId}
+              />
+            ))}
+        </>
+      ) : null}
 
       {imagePreviews.length > 0 ? (
         <ul aria-label="Image previews" className="flex flex-wrap gap-2">

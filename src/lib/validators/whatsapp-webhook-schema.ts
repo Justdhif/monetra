@@ -5,6 +5,13 @@ const whatsappMessageSchema = z.object({
   from: z.string().min(1).max(80).regex(/^[A-Za-z0-9._-]+$/),
   type: z.string().min(1).max(40),
   text: z.object({ body: z.string().max(4096) }).optional(),
+  image: z
+    .object({
+      id: z.string().min(1).max(255),
+      mime_type: z.string().min(1).max(100),
+      caption: z.string().max(4096).optional(),
+    })
+    .optional(),
 });
 
 export const whatsappWebhookSchema = z.object({

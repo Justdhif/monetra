@@ -19,6 +19,7 @@ import {
   getAccountById,
   getAccounts,
   getAttachmentsForTransactions,
+  getTransactionAttachments,
   getCategories,
   getTransactionsForAccount,
   saveUserPreferences,
@@ -316,29 +317,159 @@ export async function updateTransactionAction(
   }
 
   const user = await requireCurrentUser();
+  const addedFiles = formData
+    .getAll("attachments")
+    .filter((value): value is File => value instanceof File && value.size > 0);
+  const replacementFiles = formData
+    .getAll("replacementFiles")
+    .filter((value): value is File => value instanceof File && value.size > 0);
+  const replacementIds = formData
+    .getAll("replacementAttachmentIds")
+    .filter((value): value is string => typeof value === "string");
+  const deletionIds = formData
+    .getAll("removedAttachmentIds")
+    .filter((value): value is string => typeof value === "string");
+
+  if (
+    replacementFiles.length !== replacementIds.length ||
+    [...replacementIds, ...deletionIds].some(
+      (attachmentId) => !z.uuid().safeParse(attachmentId).success,
+    )
+  ) {
+    return {
+      message: "Invalid attachment changes. Refresh the transaction and try again.",
+      success: false,
+    };
+  }
+
+  const transactionAttachments = await getTransactionAttachments(
+    user.id,
+    parsedId.data,
+  );
+  const existingById = new Map(
+    transactionAttachments.map((attachment) => [attachment.id, attachment]),
+  );
+  const changedIds = [...replacementIds, ...deletionIds];
+  if (
+    new Set(changedIds).size !== changedIds.length ||
+    changedIds.some((attachmentId) => !existingById.has(attachmentId)) ||
+    replacementFiles.some((file) => !file.type.startsWith("image/")) ||
+    replacementIds.some(
+      (attachmentId) =>
+        !existingById.get(attachmentId)?.mimeType.startsWith("image/"),
+    ) ||
+    transactionAttachments.length -
+      deletionIds.length +
+      addedFiles.length >
+      MAX_ATTACHMENTS_PER_TRANSACTION
+  ) {
+    return {
+      message:
+        "One or more attachments changed. Refresh the transaction and try again.",
+      success: false,
+    };
+  }
+
+  const filesToUpload = [...addedFiles, ...replacementFiles];
+  for (const file of filesToUpload) {
+    const fileError = validateAttachmentFile(file);
+    if (fileError) return { message: fileError, success: false };
+  }
+
+  const uploadedKeys: string[] = [];
+  let previousStorageKeys: string[];
   try {
-    await updateTransaction(user.id, parsedId.data, {
-      ...parsed.data,
-      destinationAccountId: parsed.data.destinationAccountId || undefined,
-      categoryId: parsed.data.categoryId || undefined,
-      adjustmentDirection:
-        parsed.data.adjustmentDirection === ""
-          ? undefined
-          : parsed.data.adjustmentDirection,
-      description: parsed.data.description || undefined,
-      occurredAt: new Date(`${parsed.data.occurredAt}T00:00:00.000Z`),
-    });
+    const uploadedAttachments = [];
+    for (const file of filesToUpload) {
+      const safeName = sanitizeAttachmentFileName(file.name);
+      const storageKey = `users/${user.id}/transactions/${parsedId.data}/${randomUUID()}-${safeName}`;
+      await uploadAttachmentObject({
+        key: storageKey,
+        body: new Uint8Array(await file.arrayBuffer()),
+        contentType: file.type,
+      });
+      uploadedKeys.push(storageKey);
+      uploadedAttachments.push({
+        storageKey,
+        fileName: safeName,
+        mimeType: file.type,
+        fileSize: file.size,
+      });
+    }
+
+    const additions = uploadedAttachments.slice(0, addedFiles.length);
+    const replacements = uploadedAttachments
+      .slice(addedFiles.length)
+      .map((attachment, index) => ({
+        ...attachment,
+        attachmentId: replacementIds[index],
+      }));
+    previousStorageKeys = await updateTransaction(
+      user.id,
+      parsedId.data,
+      {
+        ...parsed.data,
+        destinationAccountId: parsed.data.destinationAccountId || undefined,
+        categoryId: parsed.data.categoryId || undefined,
+        adjustmentDirection:
+          parsed.data.adjustmentDirection === ""
+            ? undefined
+            : parsed.data.adjustmentDirection,
+        description: parsed.data.description || undefined,
+        occurredAt: new Date(`${parsed.data.occurredAt}T00:00:00.000Z`),
+      },
+      { additions, replacements, deletions: deletionIds },
+    );
   } catch (error) {
+    const cleanupResults = await Promise.allSettled(
+      uploadedKeys.map((key) => deleteAttachmentObject(key)),
+    );
+    cleanupResults.forEach((result, index) => {
+      if (result.status === "rejected") {
+        console.error(
+          "Failed to clean up an uncommitted attachment object.",
+          { key: uploadedKeys[index], error: result.reason },
+        );
+      }
+    });
+    const cleanupWarning = cleanupResults.some(
+      (result) => result.status === "rejected",
+    )
+      ? " Some uploaded files could not be removed from storage."
+      : "";
     if (error instanceof FinanceInputError) {
-      return { message: error.message, success: false };
+      return { message: `${error.message}${cleanupWarning}`, success: false };
+    }
+    if (error instanceof StorageConfigurationError) {
+      return { message: `${error.message}${cleanupWarning}`, success: false };
     }
 
     throw error;
   }
 
+  const cleanupResults = await Promise.allSettled(
+    previousStorageKeys.map((key) => deleteAttachmentObject(key)),
+  );
+  const hasCleanupFailure = cleanupResults.some(
+    (result) => result.status === "rejected",
+  );
+  cleanupResults.forEach((result, index) => {
+    if (result.status === "rejected") {
+      console.error("Failed to remove replaced transaction attachment.", {
+        key: previousStorageKeys[index],
+        error: result.reason,
+      });
+    }
+  });
+
   revalidatePath("/");
   revalidatePath("/transactions");
-  return { message: "Transaction updated.", success: true };
+  return {
+    message: hasCleanupFailure
+      ? "Transaction updated, but an old attachment could not be removed from storage."
+      : "Transaction updated.",
+    success: true,
+  };
 }
 
 export async function deleteTransactionAction(

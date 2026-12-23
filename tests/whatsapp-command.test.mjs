@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
-import { parseWhatsAppCommand } from "../src/lib/whatsapp-command.ts";
+import {
+  parseWhatsAppAttachmentReplacementCommand,
+  parseWhatsAppCommand,
+} from "../src/lib/whatsapp-command.ts";
 import {
   createWhatsAppConfirmationCode,
   hashWhatsAppToken,
@@ -9,6 +12,7 @@ import {
   verifyWhatsAppChallenge,
 } from "../src/lib/whatsapp-security.ts";
 import { whatsappWebhookSchema } from "../src/lib/validators/whatsapp-webhook-schema.ts";
+import { hasValidImageSignature } from "../src/lib/validators/attachment-validation.ts";
 
 test("parses income and expense drafts without converting money to numbers", () => {
   assert.deepEqual(parseWhatsAppCommand("bantuan"), { kind: "help" });
@@ -42,6 +46,60 @@ test("rejects malformed or ambiguous transaction commands", () => {
   assert.equal(
     parseWhatsAppCommand("keluar 100 | Food | Cash | " + "x".repeat(201)).kind,
     "unknown",
+  );
+});
+
+test("parses image attachment replacement captions with bounded attachment numbers", () => {
+  assert.deepEqual(
+    parseWhatsAppAttachmentReplacementCommand("ganti lampiran deadbeef 2"),
+    { reference: "deadbeef", attachmentNumber: 2 },
+  );
+  assert.deepEqual(
+    parseWhatsAppAttachmentReplacementCommand(
+      "GANTI LAMPIRAN 01234567-89ab-cdef-0123-456789abcdef 1",
+    ),
+    {
+      reference: "01234567-89ab-cdef-0123-456789abcdef",
+      attachmentNumber: 1,
+    },
+  );
+  assert.equal(
+    parseWhatsAppAttachmentReplacementCommand("ganti lampiran deadbeef 4"),
+    null,
+  );
+  assert.equal(
+    parseWhatsAppAttachmentReplacementCommand("ganti lampiran deadbeef"),
+    null,
+  );
+});
+
+test("validates WhatsApp image bytes against their declared image type", () => {
+  assert.equal(
+    hasValidImageSignature(
+      new Uint8Array([0xff, 0xd8, 0xff, 0x00]),
+      "image/jpeg",
+    ),
+    true,
+  );
+  assert.equal(
+    hasValidImageSignature(
+      new Uint8Array([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      ]),
+      "image/png",
+    ),
+    true,
+  );
+  assert.equal(
+    hasValidImageSignature(
+      new TextEncoder().encode("RIFFxxxxWEBP"),
+      "image/webp",
+    ),
+    true,
+  );
+  assert.equal(
+    hasValidImageSignature(new TextEncoder().encode("not an image"), "image/png"),
+    false,
   );
 });
 
@@ -174,6 +232,36 @@ test("validates inbound WhatsApp text messages and sender identifiers", () => {
     ],
   };
   assert.equal(whatsappWebhookSchema.safeParse(payload).success, true);
+  assert.equal(
+    whatsappWebhookSchema.safeParse({
+      ...payload,
+      entry: [
+        {
+          changes: [
+            {
+              field: "messages",
+              value: {
+                metadata: { phone_number_id: "123" },
+                messages: [
+                  {
+                    id: "wamid.image",
+                    from: "628123456789",
+                    type: "image",
+                    image: {
+                      id: "media-123",
+                      mime_type: "image/jpeg",
+                      caption: "ganti lampiran deadbeef 1",
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    }).success,
+    true,
+  );
   assert.equal(
     whatsappWebhookSchema.safeParse({
       ...payload,
