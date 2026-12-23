@@ -43,6 +43,13 @@
       "when": 1797932881132,
       "tag": "0005_zippy_klaw",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798016871647,
+      "tag": "0006_mean_killer_shrike",
+      "breakpoints": true
     }
   ]
 }

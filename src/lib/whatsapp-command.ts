@@ -77,16 +77,19 @@ export function parseWhatsAppActionButtonId(value: string) {
 }
 
 const amountPattern = "\\d{1,15}(?:\\.\\d{1,4})?";
-const referencePattern = "(?:[a-f0-9]{8,32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})";
+const referencePattern =
+  "(?:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[a-f0-9]{8,32})";
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
 export function parseWhatsAppAttachmentReplacementCommand(input: string) {
-  const match = input.trim().match(
-    new RegExp(
-      `^ganti\\s+lampiran\\s+(${referencePattern})\\s+([1-3])$`,
-      "i",
-    ),
-  );
+  const match = input
+    .trim()
+    .match(
+      new RegExp(
+        `^ganti\\s+lampiran\\s+(${referencePattern})\\s+([1-3])$`,
+        "i",
+      ),
+    );
   if (!match) return null;
 
   return {
@@ -95,7 +98,131 @@ export function parseWhatsAppAttachmentReplacementCommand(input: string) {
   };
 }
 
-function parseTransactionEntry(input: string): WhatsAppTransactionCommand | null {
+const attachmentActionPattern =
+  /\b(?:tambah(?:kan|i)?|menambah(?:kan)?|lampir(?:kan)?|melampir(?:kan)?|pasang|ganti|ubah|replace|attach|add)\b/i;
+const attachmentTargetPattern =
+  /\b(?:foto|gambar|lampiran|bukti|struk)(?:nya)?\b/i;
+
+function parseWhatsAppAmount(input: string): string | undefined {
+  const withoutReference = input.replace(
+    new RegExp(
+      `(?:#\\s*|\\b(?:ref(?:erensi)?|id)\\s*)${referencePattern}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}`,
+      "gi",
+    ),
+    " ",
+  );
+  const amountExpression =
+    "(\\d{1,3}(?:[.,]\\d{3})+|\\d+(?:[.,]\\d{1,4})?)\\s*(ribu|rb|k|juta|jt)?";
+  const markedAmount = withoutReference.match(
+    new RegExp(
+      `\\b(?:senilai|sebesar|nominal(?:nya)?|jumlah(?:nya)?)\\s*(?:rp\\.?\\s*)?${amountExpression}\\b`,
+      "i",
+    ),
+  );
+  const currencyAmount = withoutReference.match(
+    new RegExp(`\\brp\\.?\\s*${amountExpression}\\b`, "i"),
+  );
+  const allAmounts = Array.from(
+    withoutReference.matchAll(new RegExp(`${amountExpression}\\b`, "gi")),
+  );
+  const amountsWithUnit = allAmounts.filter((amount) => amount[2]);
+  const match =
+    markedAmount ??
+    currencyAmount ??
+    (amountsWithUnit.length === 1
+      ? amountsWithUnit[0]
+      : amountsWithUnit.length > 1
+        ? undefined
+        : allAmounts.length === 1
+          ? allAmounts[0]
+          : undefined);
+  if (!match) return undefined;
+
+  const rawAmount = match[1];
+  const multiplier =
+    match[2]?.toLocaleLowerCase("id-ID") === "juta" ||
+    match[2]?.toLocaleLowerCase("id-ID") === "jt"
+      ? BigInt(1_000_000)
+      : match[2]
+        ? BigInt(1_000)
+        : BigInt(1);
+  const isGroupedAmount = /^\d{1,3}(?:[.,]\d{3})+$/.test(rawAmount);
+  const normalizedAmount = isGroupedAmount
+    ? rawAmount.replace(/[.,]/g, "")
+    : rawAmount.replace(",", ".");
+  const [whole = "0", fraction = ""] = normalizedAmount.split(".");
+  if (!/^\d+$/.test(whole) || !/^\d*$/.test(fraction) || fraction.length > 4) {
+    return undefined;
+  }
+
+  const scale = BigInt(10) ** BigInt(fraction.length);
+  const scaledAmount = BigInt(`${whole}${fraction}`) * multiplier;
+  const wholeAmount = scaledAmount / scale;
+  if (wholeAmount <= BigInt(0) || wholeAmount.toString().length > 15) {
+    return undefined;
+  }
+  const fractionAmount = (scaledAmount % scale)
+    .toString()
+    .padStart(fraction.length, "0")
+    .replace(/0+$/, "");
+
+  return `${wholeAmount}${fractionAmount ? `.${fractionAmount}` : ""}`;
+}
+
+export function parseWhatsAppAttachmentIntent(
+  input: string,
+  hasImageContext = false,
+) {
+  const replacement = parseWhatsAppAttachmentReplacementCommand(input);
+  if (replacement) {
+    return {
+      operation: "replace" as const,
+      reference: replacement.reference,
+      attachmentNumber: replacement.attachmentNumber,
+    };
+  }
+  const explicitReference = input.match(
+    new RegExp(
+      `(?:#\\s*|\\b(?:ref(?:erensi)?|id)\\s*)(${referencePattern})`,
+      "i",
+    ),
+  );
+  const bareReference = input
+    .trim()
+    .match(new RegExp(`^(${referencePattern})$`, "i"));
+  const referenceMatch = explicitReference ?? bareReference;
+  const transactionType: "income" | "expense" | undefined =
+    /\b(?:income|pemasukan|pendapatan|penerimaan|masuk)\b/i.test(input)
+      ? "income"
+      : /\b(?:expense|pengeluaran|belanja|bayar|beli|keluar)\b/i.test(input)
+        ? "expense"
+        : undefined;
+  const amount = parseWhatsAppAmount(input);
+  const explicitAttachmentIntent =
+    attachmentActionPattern.test(input) && attachmentTargetPattern.test(input);
+  const contextualTransactionDetails =
+    hasImageContext &&
+    ((transactionType !== undefined && amount !== undefined) ||
+      referenceMatch !== null);
+  if (!explicitAttachmentIntent && !contextualTransactionDetails) return null;
+
+  return {
+    operation: /\b(?:ganti|ubah|replace)\b/i.test(input)
+      ? ("replace" as const)
+      : ("add" as const),
+    reference: referenceMatch?.[1],
+    transactionType,
+    amount,
+  };
+}
+
+export function isWhatsAppAttachmentRequest(input: string) {
+  return parseWhatsAppAttachmentIntent(input) !== null;
+}
+
+function parseTransactionEntry(
+  input: string,
+): WhatsAppTransactionCommand | null {
   const fields = input.split("|").map((field) => field.trim());
   const header = fields.shift() ?? "";
   const date = datePattern.test(fields.at(-1) ?? "") ? fields.pop() : undefined;
@@ -251,7 +378,11 @@ export function parseWhatsAppCommandBody(message: string): WhatsAppCommand {
   const transactionListMatch = input.match(/^transaksi(?:\s+(\d{4}-\d{2}))?$/i);
   if (transactionListMatch) {
     const month = transactionListMatch[1];
-    if (month && Number(month.slice(5, 7)) > 0 && Number(month.slice(5, 7)) < 13) {
+    if (
+      month &&
+      Number(month.slice(5, 7)) > 0 &&
+      Number(month.slice(5, 7)) < 13
+    ) {
       return { kind: "transaction-list", month };
     }
     return month ? { kind: "unknown" } : { kind: "transaction-list" };

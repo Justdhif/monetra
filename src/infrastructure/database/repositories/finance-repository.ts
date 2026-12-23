@@ -1815,57 +1815,60 @@ export async function createTransactionAttachment(
     fileSize: number;
   },
 ) {
-  const [tx] = await db
-    .select({ id: transactions.id })
-    .from(transactions)
-    .where(
-      and(
-        eq(transactions.id, input.transactionId),
-        eq(transactions.userId, userId),
-      ),
-    )
-    .limit(1);
+  return db.transaction(async (tx) => {
+    const [transaction] = await tx
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.id, input.transactionId),
+          eq(transactions.userId, userId),
+        ),
+      )
+      .for("update")
+      .limit(1);
 
-  if (!tx) {
-    throw new FinanceInputError("Transaction was not found.");
-  }
+    if (!transaction) {
+      throw new FinanceInputError("Transaction was not found.");
+    }
 
-  const [{ existingCount }] = await db
-    .select({ existingCount: count() })
-    .from(transactionAttachments)
-    .where(
-      and(
-        eq(transactionAttachments.userId, userId),
-        eq(transactionAttachments.transactionId, input.transactionId),
-      ),
-    );
+    const [{ existingCount }] = await tx
+      .select({ existingCount: count() })
+      .from(transactionAttachments)
+      .where(
+        and(
+          eq(transactionAttachments.userId, userId),
+          eq(transactionAttachments.transactionId, input.transactionId),
+        ),
+      );
 
-  if (existingCount >= 3) {
-    throw new FinanceInputError(
-      "A transaction can have at most 3 attachments.",
-    );
-  }
+    if (existingCount >= 3) {
+      throw new FinanceInputError(
+        "A transaction can have at most 3 attachments.",
+      );
+    }
 
-  const [created] = await db
-    .insert(transactionAttachments)
-    .values({
-      userId,
-      transactionId: input.transactionId,
-      storageKey: input.storageKey,
-      fileName: input.fileName,
-      mimeType: input.mimeType,
-      fileSize: input.fileSize,
-    })
-    .returning({
-      id: transactionAttachments.id,
-      transactionId: transactionAttachments.transactionId,
-      fileName: transactionAttachments.fileName,
-      mimeType: transactionAttachments.mimeType,
-      fileSize: transactionAttachments.fileSize,
-      createdAt: transactionAttachments.createdAt,
-    });
+    const [created] = await tx
+      .insert(transactionAttachments)
+      .values({
+        userId,
+        transactionId: input.transactionId,
+        storageKey: input.storageKey,
+        fileName: input.fileName,
+        mimeType: input.mimeType,
+        fileSize: input.fileSize,
+      })
+      .returning({
+        id: transactionAttachments.id,
+        transactionId: transactionAttachments.transactionId,
+        fileName: transactionAttachments.fileName,
+        mimeType: transactionAttachments.mimeType,
+        fileSize: transactionAttachments.fileSize,
+        createdAt: transactionAttachments.createdAt,
+      });
 
-  return created;
+    return created;
+  });
 }
 
 export async function deleteTransactionAttachment(

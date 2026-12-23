@@ -4,6 +4,11 @@ const whatsappMessageSchema = z.object({
   id: z.string().min(1).max(255),
   from: z.string().min(1).max(80).regex(/^[A-Za-z0-9._-]+$/),
   type: z.string().min(1).max(40),
+  context: z
+    .object({
+      id: z.string().min(1).max(255),
+    })
+    .optional(),
   text: z.object({ body: z.string().max(4096) }).optional(),
   image: z
     .object({

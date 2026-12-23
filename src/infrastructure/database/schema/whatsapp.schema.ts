@@ -81,6 +81,10 @@ export type WhatsAppPendingActionPayload =
         mediaId: string;
         mimeType: string;
       };
+      attachmentAddition?: {
+        mediaId: string;
+        mimeType: string;
+      };
     }
   | {
       kind: "transaction-delete";
@@ -255,7 +259,34 @@ export const whatsappPendingActions = pgTable(
   ],
 );
 
+export const whatsappAttachmentDrafts = pgTable(
+  "whatsapp_attachment_drafts",
+  {
+    sourceMessageId: text("source_message_id").primaryKey(),
+    userId: text("user_id").notNull(),
+    senderId: text("sender_id").notNull(),
+    mediaId: text("media_id").notNull(),
+    mimeType: varchar("mime_type", { length: 100 }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "whatsapp_attachment_drafts_mime_check",
+      sql`${table.mimeType} IN ('image/jpeg', 'image/png', 'image/webp')`,
+    ),
+    index("whatsapp_attachment_drafts_sender_expiry_idx").on(
+      table.senderId,
+      table.expiresAt,
+    ),
+    index("whatsapp_attachment_drafts_expiry_idx").on(table.expiresAt),
+  ],
+);
+
 export type WhatsAppConnection = typeof whatsappConnections.$inferSelect;
 export type WhatsAppPendingTransaction =
   typeof whatsappPendingTransactions.$inferSelect;
 export type WhatsAppPendingAction = typeof whatsappPendingActions.$inferSelect;
+export type WhatsAppAttachmentDraft = typeof whatsappAttachmentDrafts.$inferSelect;

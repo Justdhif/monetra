@@ -29,11 +29,13 @@ If a clearly named account does not exist, the preview identifies the proposed a
 
 Every transaction or budget mutation shows a preview with **Konfirmasi** and **Tolak** buttons and expires after 15 minutes. On confirmation, Monetra sends a processing status before applying the mutation, then replies with the result. Transactions default to the date in the user's Monetra time zone. Reports summarize income, expenses, cash flow, category leaders, recent weekly trends, and active budgets for the requested period. Linking codes expire after 10 minutes and are single-use. Unlink a sender from the Profile page.
 
-To replace a transaction image, send a JPEG, PNG, or WebP photo with the caption `ganti lampiran <transaction-ref> <number>`. The transaction list shows attachment numbers in newest-first order. Monetra previews the target with confirmation buttons; the existing image is retained unless confirmation succeeds. WhatsApp replacements are limited to 5 MB.
+To add a transaction image, send a JPEG, PNG, or WebP photo and reply to that photo with a description such as `tambahkan ke transaksi pemasukan 60 ribu`. Monetra temporarily keeps the WhatsApp media reference for 10 minutes, then matches the exact transaction type, amount, and currency against the linked user's transactions. If exactly one transaction matches, Monetra previews the addition; if several match, it asks for a transaction reference instead of guessing. After confirmation, Monetra saves the image privately and inserts its metadata atomically with the confirmation status; failed attempts clean up the uploaded object. Each transaction can have at most three attachments. Images are limited to 5 MB.
+
+To replace an existing transaction image, send a photo with the caption `ganti lampiran <transaction-ref> <number>`, or reply to a photo with that text. The transaction list shows attachment references and attachment numbers in newest-first order. Monetra previews the replacement with confirmation buttons and retains the old image unless confirmation succeeds. Attachment requests are handled against the linked user's data directly rather than being sent to the natural-language finance assistant.
 
 ## Natural-language assistant
 
-After a WhatsApp sender is linked, every text message except `.connect` is interpreted as a natural-language request by the Groq assistant. For example, `tadi baru dapat uang cash senilai 60 ribu` asks the assistant to prepare an income transaction preview.
+After a WhatsApp sender is linked, ordinary text messages except `.connect` and replies tied to a pending photo attachment are interpreted as natural-language requests by the Groq assistant. Photo attachment requests are matched deterministically against the linked user's transactions and do not rely on the assistant guessing a transaction. For example, `tadi baru dapat uang cash senilai 60 ribu` asks the assistant to prepare an income transaction preview.
 
 Configure these server-only environment variables:
 

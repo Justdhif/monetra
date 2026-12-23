@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
 import {
+  isWhatsAppAttachmentRequest,
+  parseWhatsAppAttachmentIntent,
   parseWhatsAppAttachmentReplacementCommand,
   parseWhatsAppActionButtonId,
   parseWhatsAppActionCommand,
@@ -90,6 +92,74 @@ test("parses image attachment replacement captions with bounded attachment numbe
   assert.equal(
     parseWhatsAppAttachmentReplacementCommand(".trx ganti lampiran deadbeef"),
     null,
+  );
+});
+
+test("recognizes attachment requests before they reach the natural-language finance agent", () => {
+  assert.equal(
+    isWhatsAppAttachmentRequest(
+      "tolong tambahkan foto ini untuk lampiran transaksi income senilai 60 ribu",
+    ),
+    true,
+  );
+  assert.equal(isWhatsAppAttachmentRequest("ganti foto transaksi bulan lalu"), true);
+  assert.equal(
+    isWhatsAppAttachmentRequest("tadi gw baru aja dapat uang cash senilai 60 ribu"),
+    false,
+  );
+  assert.equal(
+    isWhatsAppAttachmentRequest("tampilkan transaksi yang punya lampiran"),
+    false,
+  );
+});
+
+test("extracts exact transaction criteria from natural-language photo replies", () => {
+  assert.deepEqual(
+    parseWhatsAppAttachmentIntent(
+      "tolong tambahkan foto ini untuk lampiran transaksi income senilai 60 ribu",
+      true,
+    ),
+    {
+      operation: "add",
+      reference: undefined,
+      transactionType: "income",
+      amount: "60000",
+    },
+  );
+  assert.deepEqual(
+    parseWhatsAppAttachmentIntent("income Rp60.000", true),
+    {
+      operation: "add",
+      reference: undefined,
+      transactionType: "income",
+      amount: "60000",
+    },
+  );
+  assert.equal(parseWhatsAppAttachmentIntent("income 60k", true)?.amount, "60000");
+  assert.equal(
+    parseWhatsAppAttachmentIntent(
+      "transaksi tanggal 2025-12-22 pemasukan senilai 60 ribu",
+      true,
+    )?.amount,
+    "60000",
+  );
+  assert.equal(parseWhatsAppAttachmentIntent("income 60 ribu"), null);
+  assert.deepEqual(
+    parseWhatsAppAttachmentIntent("ganti lampiran deadbeef 2"),
+    {
+      operation: "replace",
+      reference: "deadbeef",
+      attachmentNumber: 2,
+    },
+  );
+  assert.deepEqual(
+    parseWhatsAppAttachmentIntent("#01234567-89ab-cdef-0123-456789abcdef", true),
+    {
+      operation: "add",
+      reference: "01234567-89ab-cdef-0123-456789abcdef",
+      transactionType: undefined,
+      amount: undefined,
+    },
   );
 });
 
@@ -282,6 +352,7 @@ test("validates inbound WhatsApp text messages and sender identifiers", () => {
                   id: "wamid.1",
                   from: "628123456789",
                   type: "text",
+                  context: { id: "wamid.photo" },
                   text: { body: ".help" },
                 },
               ],

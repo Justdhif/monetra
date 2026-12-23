@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomBytes } from "node:crypto";
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/infrastructure/database/client";
 import { categories } from "@/infrastructure/database/schema/category.schema";
@@ -12,6 +12,7 @@ import {
 import { transactions } from "@/infrastructure/database/schema/transaction.schema";
 import {
   whatsappConnections,
+  whatsappAttachmentDrafts,
   whatsappLinkCodes,
   whatsappPendingActions,
   whatsappPendingTransactions,
@@ -26,6 +27,7 @@ import { hashWhatsAppToken } from "@/lib/whatsapp-security";
 
 const LINK_CODE_TTL_MS = 10 * 60 * 1000;
 const CONFIRMATION_CODE_TTL_MS = 15 * 60 * 1000;
+const ATTACHMENT_DRAFT_TTL_MS = 10 * 60 * 1000;
 
 export type WhatsAppTransactionDraft = TransactionInput & {
   type: "income" | "expense";
@@ -115,6 +117,9 @@ export async function removeWhatsAppConnection(userId: string) {
   await db
     .delete(whatsappLinkCodes)
     .where(eq(whatsappLinkCodes.userId, userId));
+  await db
+    .delete(whatsappAttachmentDrafts)
+    .where(eq(whatsappAttachmentDrafts.userId, userId));
 }
 
 export async function getWhatsAppConnectionBySender(waId: string) {
@@ -125,6 +130,91 @@ export async function getWhatsAppConnectionBySender(waId: string) {
     .limit(1);
 
   return connection ?? null;
+}
+
+export async function cleanupExpiredWhatsAppAttachmentDrafts() {
+  await db
+    .delete(whatsappAttachmentDrafts)
+    .where(lt(whatsappAttachmentDrafts.expiresAt, new Date()));
+}
+
+export async function saveWhatsAppAttachmentDraft(
+  userId: string,
+  senderId: string,
+  sourceMessageId: string,
+  mediaId: string,
+  mimeType: string,
+) {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + ATTACHMENT_DRAFT_TTL_MS);
+  const [created] = await db
+    .insert(whatsappAttachmentDrafts)
+    .values({
+      sourceMessageId,
+      userId,
+      senderId,
+      mediaId,
+      mimeType,
+      expiresAt,
+    })
+    .onConflictDoNothing({
+      target: whatsappAttachmentDrafts.sourceMessageId,
+    })
+    .returning();
+
+  if (created) return created;
+
+  const [existing] = await db
+    .select()
+    .from(whatsappAttachmentDrafts)
+    .where(
+      and(
+        eq(whatsappAttachmentDrafts.sourceMessageId, sourceMessageId),
+        eq(whatsappAttachmentDrafts.userId, userId),
+        eq(whatsappAttachmentDrafts.senderId, senderId),
+        gt(whatsappAttachmentDrafts.expiresAt, now),
+      ),
+    )
+    .limit(1);
+
+  return existing ?? null;
+}
+
+export async function getWhatsAppAttachmentDraft(
+  userId: string,
+  senderId: string,
+  sourceMessageId: string,
+) {
+  const [draft] = await db
+    .select()
+    .from(whatsappAttachmentDrafts)
+    .where(
+      and(
+        eq(whatsappAttachmentDrafts.userId, userId),
+        eq(whatsappAttachmentDrafts.senderId, senderId),
+        eq(whatsappAttachmentDrafts.sourceMessageId, sourceMessageId),
+        gt(whatsappAttachmentDrafts.expiresAt, new Date()),
+      ),
+    )
+    .limit(1);
+
+  return draft ?? null;
+}
+
+export async function deleteWhatsAppAttachmentDraft(
+  userId: string,
+  senderId: string,
+  sourceMessageId: string,
+) {
+  await db
+    .delete(whatsappAttachmentDrafts)
+    .where(
+      and(
+        eq(whatsappAttachmentDrafts.userId, userId),
+        eq(whatsappAttachmentDrafts.senderId, senderId),
+        eq(whatsappAttachmentDrafts.sourceMessageId, sourceMessageId),
+      ),
+    );
 }
 
 export async function findWhatsAppTransactionsByReference(
@@ -188,6 +278,69 @@ export async function findWhatsAppTransactionsByReference(
       ),
     )
     .limit(2);
+}
+
+export async function findWhatsAppTransactionsByAmount(
+  userId: string,
+  type: "income" | "expense",
+  amount: string,
+  currency: string,
+) {
+  const destinationAccounts = alias(financialAccounts, "destination_account");
+  return db
+    .select({
+      id: transactions.id,
+      type: transactions.type,
+      amount: transactions.amount,
+      description: transactions.description,
+      occurredAt: transactions.occurredAt,
+      accountId: transactions.accountId,
+      accountName: financialAccounts.name,
+      currency: financialAccounts.currency,
+      destinationAccountId: transactions.destinationAccountId,
+      destinationAccountName: destinationAccounts.name,
+      categoryId: transactions.categoryId,
+      categoryName: categories.name,
+      adjustmentDirection: transactions.adjustmentDirection,
+      attachmentCount: sql<number>`(
+        SELECT count(*)::int
+        FROM ${transactionAttachments}
+        WHERE ${transactionAttachments.userId} = ${transactions.userId}
+          AND ${transactionAttachments.transactionId} = ${transactions.id}
+      )`,
+    })
+    .from(transactions)
+    .innerJoin(
+      financialAccounts,
+      and(
+        eq(financialAccounts.userId, transactions.userId),
+        eq(financialAccounts.id, transactions.accountId),
+      ),
+    )
+    .leftJoin(
+      destinationAccounts,
+      and(
+        eq(destinationAccounts.userId, transactions.userId),
+        eq(destinationAccounts.id, transactions.destinationAccountId),
+      ),
+    )
+    .leftJoin(
+      categories,
+      and(
+        eq(categories.userId, transactions.userId),
+        eq(categories.id, transactions.categoryId),
+      ),
+    )
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        eq(transactions.type, type),
+        eq(transactions.amount, amount),
+        eq(financialAccounts.currency, currency),
+      ),
+    )
+    .orderBy(desc(transactions.occurredAt), desc(transactions.id))
+    .limit(6);
 }
 
 export async function getWhatsAppPendingActionBySource(
@@ -820,6 +973,56 @@ async function executeWhatsAppPendingAction(
   }
 
   if (action.kind === "transaction-update") {
+    if (action.attachmentAddition) {
+      if (!attachmentUpload) {
+        throw new Error("WhatsApp attachment addition is missing its upload.");
+      }
+
+      return db.execute(sql`
+        WITH ${candidate},
+        transaction_target AS MATERIALIZED (
+          SELECT target.id, target.user_id
+          FROM transactions target
+          JOIN candidate c ON target.user_id = c.user_id
+          WHERE c.action_type = 'transaction-update'
+            AND target.id = (c.payload->>'transactionId')::uuid
+          FOR UPDATE OF target
+        ),
+        attachment_total AS MATERIALIZED (
+          SELECT count(*)::int AS count
+          FROM transaction_attachments attachment
+          JOIN transaction_target target
+            ON attachment.user_id = target.user_id
+           AND attachment.transaction_id = target.id
+        ),
+        attachment_mutation AS (
+          INSERT INTO transaction_attachments (
+            user_id, transaction_id, storage_key, file_name, mime_type, file_size
+          )
+          SELECT
+            target.user_id,
+            target.id,
+            ${attachmentUpload.storageKey},
+            ${attachmentUpload.fileName},
+            ${attachmentUpload.mimeType},
+            ${attachmentUpload.fileSize}
+          FROM transaction_target target
+          CROSS JOIN attachment_total total
+          WHERE total.count < 3
+          RETURNING id
+        ),
+        completed AS (
+          UPDATE whatsapp_pending_actions pending
+          SET status = 'confirmed',
+              confirmation_message_id = ${confirmationMessageId}
+          FROM candidate c, attachment_mutation
+          WHERE pending.id = c.id
+          RETURNING pending.id
+        )
+        SELECT id FROM completed
+      `);
+    }
+
     if (action.attachmentReplacement) {
       if (!attachmentUpload) {
         throw new Error(
@@ -1115,7 +1318,8 @@ export async function confirmWhatsAppPendingAction(
   if (
     pending.payload.kind === "transaction-create" ||
     (pending.payload.kind === "transaction-update" &&
-      !pending.payload.attachmentReplacement)
+      !pending.payload.attachmentReplacement &&
+      !pending.payload.attachmentAddition)
   ) {
     const { input } = pending.payload;
     const accountCreation =
@@ -1135,7 +1339,8 @@ export async function confirmWhatsAppPendingAction(
     confirmationMessageId,
     pending.payload,
     pending.payload.kind === "transaction-update" &&
-      pending.payload.attachmentReplacement
+      (pending.payload.attachmentReplacement ||
+        pending.payload.attachmentAddition)
       ? attachmentUpload
       : undefined,
   );
