@@ -44,6 +44,38 @@ export type WhatsAppCommand =
   | ({ kind: "draft" } & WhatsAppTransactionCommand)
   | { kind: "unknown" };
 
+export type WhatsAppInboundMessage =
+  | { kind: "connect"; code: string }
+  | { kind: "invalid-connect" }
+  | { kind: "free-text"; text: string };
+
+export function parseWhatsAppInboundMessage(
+  message: string,
+): WhatsAppInboundMessage {
+  const input = message.trim();
+  const connectMatch = input.match(/^\.connect\s+([a-f0-9]{16})$/i);
+  if (connectMatch) {
+    return { kind: "connect", code: connectMatch[1].toUpperCase() };
+  }
+  if (/^\.connect(?:\s|$)/i.test(input)) {
+    return { kind: "invalid-connect" };
+  }
+  return { kind: "free-text", text: input };
+}
+
+export function parseWhatsAppActionButtonId(value: string) {
+  const match = value.match(/^(confirm|reject):([a-f0-9]{16})$/i);
+  if (!match) return null;
+
+  const action = match[1].toLocaleLowerCase("en-US");
+  if (action !== "confirm" && action !== "reject") return null;
+
+  return {
+    action,
+    code: match[2].toUpperCase(),
+  };
+}
+
 const amountPattern = "\\d{1,15}(?:\\.\\d{1,4})?";
 const referencePattern = "(?:[a-f0-9]{8,32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})";
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -179,7 +211,7 @@ function parseBudgetFields(input: string): WhatsAppBudgetCommand | null {
   };
 }
 
-export function parseWhatsAppCommand(message: string): WhatsAppCommand {
+export function parseWhatsAppCommandBody(message: string): WhatsAppCommand {
   const input = message.trim();
   const normalized = input.toLocaleLowerCase("id-ID");
 
@@ -312,4 +344,8 @@ export function parseWhatsAppCommand(message: string): WhatsAppCommand {
   }
 
   return { kind: "unknown" };
+}
+
+export function parseWhatsAppActionCommand(message: string): WhatsAppCommand {
+  return parseWhatsAppCommandBody(message);
 }

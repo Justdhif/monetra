@@ -1,5 +1,5 @@
 import {
-  parseWhatsAppCommand,
+  parseWhatsAppActionCommand,
   type WhatsAppCommand,
 } from "../../lib/whatsapp-command.ts";
 
@@ -12,11 +12,17 @@ const actionKinds = new Set([
   "budget-delete",
 ]);
 
-export function parseGroqProposedAction(commandText: string): WhatsAppCommand | null {
+export function parseGroqProposedAction(
+  commandText: string,
+): WhatsAppCommand | null {
   if (commandText.length > 500) {
     return null;
   }
 
-  const command = parseWhatsAppCommand(commandText);
-  return actionKinds.has(command.kind) ? command : null;
+  const command = parseWhatsAppActionCommand(commandText);
+  if (!actionKinds.has(command.kind)) {
+    return null;
+  }
+
+  return command;
 }

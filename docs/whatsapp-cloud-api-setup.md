@@ -2,49 +2,38 @@
 
 Monetra uses Meta's official WhatsApp Cloud API. The Vercel deployment receives signed webhooks at `/api/whatsapp/webhook`; it does not keep a WhatsApp Web session or a persistent socket open.
 
-## Supported commands
+## Messages and supported actions
 
-Link a WhatsApp sender from the signed-in Monetra Profile page. Send the one-time code to the business number shown in Meta:
-
-```text
-hubungkan <one-time-code>
-```
-
-After linking, the bot accepts:
+`.connect` is the only dot command. To link a WhatsApp sender, create a one-time code from the signed-in Monetra Profile page and send:
 
 ```text
-bantuan
-akun
-kategori masuk
-kategori keluar
-transaksi [YYYY-MM]
-ganti lampiran <transaction-ref> <1-3>
-masuk 5000000 | Salary | Bank | gaji
-keluar 25000 | Food | Cash | makan siang
-transfer 100000 | Bank | Cash | pindah tunai
-koreksi naik 50000 | Cash | koreksi saldo
-ubah <transaction-ref> | keluar 25000 | Food | Cash | makan siang | 2026-12-22
-hapus <transaction-ref>
-budget
-budget buat | Makan bulanan | Food | 500000 | IDR | 2026-12-01 | 2026-12-31
-budget ubah <budget-ref> | Makan bulanan | Food | 600000 | IDR | 2026-12-01 | 2026-12-31
-budget hapus <budget-ref>
-insight
-insight 2026-12
-insight 2026-12-01|2026-12-31
-konfirmasi <confirmation-code>
-batal <confirmation-code>
+.connect <one-time-code>
 ```
 
-Command names are case-insensitive, but lowercase is the documented and recommended format. Category and account names must match active Monetra records and must not contain the `|` separator. Amounts use digits and an optional decimal point with up to four fractional digits; do not include thousands separators. Income, expense, transfer, and balance-adjustment commands are supported. Transfers require distinct active accounts in the same currency; adjustments require `naik` or `turun`. New transactions default to the date in the user's Monetra time zone. Transaction and budget references are the first eight characters of their IDs shown by `transaksi` and `budget`; use the full ID if a reference is ambiguous.
+After linking, send requests in natural language. Examples:
 
-Every financial change shows a preview and must be confirmed within 15 minutes before Monetra applies it. This includes transaction creation, edits, and deletion, and budget creation, edits, and deletion. `bantuan` returns the complete command list. `insight` summarizes income, expenses, cash flow, category leaders, recent weekly trends, and active budgets for the selected period. Linking codes expire after 10 minutes and are single-use. Unlink a sender from the Profile page.
+```text
+Berapa saldo akun saya?
+tadi gw baru aja dapet uang cash senilai 60 ribu
+Catat pengeluaran 25 ribu untuk makan siang dari cash
+Transfer 100 ribu dari bank ke cash
+Tampilkan transaksi bulan ini
+Buat budget makan sebesar 500 ribu untuk Desember
+Hapus budget makan
+Bandingkan pemasukan dan pengeluaran bulan ini
+```
 
-To replace a transaction image, send a JPEG, PNG, or WebP photo with the caption `ganti lampiran <transaction-ref> <number>`. The transaction list shows attachment numbers in newest-first order. Monetra previews the target and asks for confirmation; the existing image is retained unless the confirmation succeeds. WhatsApp replacements are limited to 5 MB.
+The assistant supports account balances, transaction and budget reads and changes, and financial reports. Clear income/expense statements with an amount are prepared directly as transaction previews; the assistant should not ask whether the user intends to record a clearly stated event. Category and existing account names are matched against the linked user's active records.
+
+If a clearly named account does not exist, the preview identifies the proposed account and its defaults before anything is written: account type is inferred from the message (otherwise `other`), currency is inferred if specified (otherwise `IDR`), and opening balance is `0`. The account and transaction are created atomically only after the user chooses **Konfirmasi**.
+
+Every transaction or budget mutation shows a preview with **Konfirmasi** and **Tolak** buttons and expires after 15 minutes. On confirmation, Monetra sends a processing status before applying the mutation, then replies with the result. Transactions default to the date in the user's Monetra time zone. Reports summarize income, expenses, cash flow, category leaders, recent weekly trends, and active budgets for the requested period. Linking codes expire after 10 minutes and are single-use. Unlink a sender from the Profile page.
+
+To replace a transaction image, send a JPEG, PNG, or WebP photo with the caption `ganti lampiran <transaction-ref> <number>`. The transaction list shows attachment numbers in newest-first order. Monetra previews the target with confirmation buttons; the existing image is retained unless confirmation succeeds. WhatsApp replacements are limited to 5 MB.
 
 ## Natural-language assistant
 
-After a WhatsApp sender is linked, unrecognized messages can be sent to the Groq assistant. It can respond to greetings and general conversation, answer questions about balances, accounts, budgets, recent transactions, and monthly cash flow, and prepare supported transaction or budget changes from natural-language requests.
+After a WhatsApp sender is linked, every text message except `.connect` is interpreted as a natural-language request by the Groq assistant. For example, `tadi baru dapat uang cash senilai 60 ribu` asks the assistant to prepare an income transaction preview.
 
 Configure these server-only environment variables:
 
@@ -53,7 +42,7 @@ Configure these server-only environment variables:
 | `GROQ_API_KEY` | Ya untuk AI mode | API key server-side dari Groq |
 | `GROQ_MODEL` | Opsional | Default: `openai/gpt-oss-20b` |
 
-The assistant accesses private data only through server-side tools scoped to the linked Monetra user. It can prepare transaction and budget changes, but every change creates a preview and requires the confirmation code shown in the preview. The assistant cannot confirm or cancel changes on the user's behalf. If the requested target or required details are ambiguous, it should ask a follow-up question.
+The assistant accesses private data only through server-side tools scoped to the linked Monetra user. It can prepare transaction and budget changes, but every change requires the user to choose one of the preview buttons. The assistant cannot confirm or cancel changes on the user's behalf. If the requested target or required details are ambiguous, it asks a follow-up question.
 
 The assistant does not retain conversation history between messages. Natural-language messages and any financial data requested through tools are sent to Groq to generate a response; review Groq's current privacy and data-retention terms before enabling this integration with real financial data.
 
@@ -76,7 +65,7 @@ For linked text messages, Monetra also requests WhatsApp's native typing indicat
 | `WHATSAPP_GRAPH_API_VERSION` | Optional; defaults to `v27.0` |
 
 6. Deploy the app, then in Meta's WhatsApp configuration set the callback URL to `https://<your-domain>/api/whatsapp/webhook` and enter the exact `WHATSAPP_VERIFY_TOKEN` value. Subscribe the app to the `messages` webhook field.
-7. Send a test message to the Meta test number, link it from Monetra Profile, then try a draft, confirmation, cancellation, and unlinking.
+7. Send `.connect <one-time-code>` from the WhatsApp number, then test a natural-language balance request, a transaction preview and its buttons, budget/report requests, and unlinking.
 
 Meta's Graph API versions and dashboard labels change over time. Check the [Graph API changelog](https://developers.facebook.com/documentation/development/graph-api/changelog) before changing the configured version. For detailed Cloud API instructions, use Meta's [Get Started](https://developers.facebook.com/documentation/business-messaging/whatsapp/cloud-api/get-started) and [Text Messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/text-messages) guides.
 
@@ -121,6 +110,6 @@ Never commit Meta credentials, add them to client-side environment variables, or
 ## Operational notes
 
 - Webhook signatures are verified before parsing or processing the payload.
-- Duplicate transaction drafts are keyed by Meta's message ID and retained as idempotency records after expiry. Confirmation and transaction creation happen in one database statement to avoid duplicate financial records on webhook retries.
+- Duplicate pending actions are keyed by Meta's message ID and retained as idempotency records after expiry. Confirmation, optional account creation, and transaction creation happen atomically to avoid duplicate financial records on webhook retries.
 - Webhook work is synchronous and intended for low-volume MVP use. Add a durable queue before using it for high-volume or latency-sensitive traffic.
 - Replies are sent through the Cloud API. Production use remains subject to Meta's business policies, access-token setup, and messaging rules.

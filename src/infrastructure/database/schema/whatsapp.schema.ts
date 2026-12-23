@@ -61,6 +61,12 @@ export type WhatsAppPendingActionPayload =
       recordId: string;
       input: WhatsAppTransactionInput;
       after: WhatsAppTransactionPreview;
+      accountsToCreate?: Array<{
+        id: string;
+        name: string;
+        type: "cash" | "bank" | "ewallet" | "savings" | "other";
+        currency: string;
+      }>;
     }
   | {
       kind: "transaction-update";

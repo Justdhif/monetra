@@ -659,6 +659,100 @@ async function executeWhatsAppPendingAction(
   if (action.kind === "transaction-create") {
     return db.execute(sql`
       WITH ${candidate},
+      proposed_accounts AS MATERIALIZED (
+        SELECT
+          c.id AS pending_id,
+          proposed.id,
+          proposed.name,
+          proposed.type,
+          proposed.currency
+        FROM candidate c
+        CROSS JOIN LATERAL jsonb_to_recordset(
+          COALESCE(c.payload->'accountsToCreate', '[]'::jsonb)
+        ) AS proposed(
+          id uuid,
+          name text,
+          type text,
+          currency text
+        )
+      ),
+      created_accounts AS (
+        INSERT INTO financial_accounts (
+          id, user_id, name, type, initial_balance, currency
+        )
+        SELECT
+          proposal.id,
+          c.user_id,
+          proposal.name,
+          proposal.type,
+          0,
+          proposal.currency
+        FROM candidate c
+        JOIN proposed_accounts proposal ON proposal.pending_id = c.id
+        WHERE c.action_type = 'transaction-create'
+          AND c.payload->'input'->>'type' IN (
+            'income', 'expense', 'transfer', 'adjustment'
+          )
+          AND (
+            c.payload->'input'->>'type' NOT IN ('income', 'expense')
+            OR EXISTS (
+              SELECT 1
+              FROM categories category
+              WHERE category.user_id = c.user_id
+                AND category.id = (c.payload->'input'->>'categoryId')::uuid
+                AND category.type = c.payload->'input'->>'type'
+                AND category.is_archived = false
+            )
+          )
+          AND (
+            c.payload->'input'->>'type' <> 'transfer'
+            OR (
+              (c.payload->'input'->>'accountId')::uuid <>
+                (c.payload->'input'->>'destinationAccountId')::uuid
+              AND COALESCE(
+                (
+                  SELECT source.currency
+                  FROM financial_accounts source
+                  WHERE source.user_id = c.user_id
+                    AND source.id = (c.payload->'input'->>'accountId')::uuid
+                    AND source.is_archived = false
+                  LIMIT 1
+                ),
+                (
+                  SELECT source.currency
+                  FROM proposed_accounts source
+                  WHERE source.pending_id = c.id
+                    AND source.id = (c.payload->'input'->>'accountId')::uuid
+                  LIMIT 1
+                )
+              ) = COALESCE(
+                (
+                  SELECT destination.currency
+                  FROM financial_accounts destination
+                  WHERE destination.user_id = c.user_id
+                    AND destination.id = (c.payload->'input'->>'destinationAccountId')::uuid
+                    AND destination.is_archived = false
+                  LIMIT 1
+                ),
+                (
+                  SELECT destination.currency
+                  FROM proposed_accounts destination
+                  WHERE destination.pending_id = c.id
+                    AND destination.id = (c.payload->'input'->>'destinationAccountId')::uuid
+                  LIMIT 1
+                )
+              )
+            )
+          )
+        RETURNING id, user_id, currency, is_archived
+      ),
+      accounts AS MATERIALIZED (
+        SELECT id, user_id, currency, is_archived
+        FROM financial_accounts
+        UNION ALL
+        SELECT id, user_id, currency, is_archived
+        FROM created_accounts
+      ),
       mutation AS (
         INSERT INTO transactions (
           id, user_id, account_id, destination_account_id, category_id,
@@ -679,7 +773,7 @@ async function executeWhatsAppPendingAction(
         WHERE c.action_type = 'transaction-create'
           AND EXISTS (
             SELECT 1
-            FROM financial_accounts source
+            FROM accounts source
             WHERE source.user_id = c.user_id
               AND source.id = (c.payload->'input'->>'accountId')::uuid
               AND source.is_archived = false
@@ -699,8 +793,8 @@ async function executeWhatsAppPendingAction(
             c.payload->'input'->>'type' <> 'transfer'
             OR EXISTS (
               SELECT 1
-              FROM financial_accounts source
-              JOIN financial_accounts destination
+              FROM accounts source
+              JOIN accounts destination
                 ON destination.user_id = source.user_id
               WHERE source.user_id = c.user_id
                 AND source.id = (c.payload->'input'->>'accountId')::uuid
@@ -1024,10 +1118,15 @@ export async function confirmWhatsAppPendingAction(
       !pending.payload.attachmentReplacement)
   ) {
     const { input } = pending.payload;
-    await validateTransaction(pending.userId, {
-      ...input,
-      occurredAt: new Date(input.occurredAt),
-    });
+    const accountCreation =
+      pending.payload.kind === "transaction-create" &&
+      Boolean(pending.payload.accountsToCreate?.length);
+    if (!accountCreation) {
+      await validateTransaction(pending.userId, {
+        ...input,
+        occurredAt: new Date(input.occurredAt),
+      });
+    }
   }
 
   const result = await executeWhatsAppPendingAction(

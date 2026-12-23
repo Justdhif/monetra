@@ -21,18 +21,18 @@ import {
   cancelWhatsAppPendingAction,
   confirmWhatsAppPendingAction,
   confirmWhatsAppPendingTransaction,
-  createWhatsAppPendingTransaction,
   createWhatsAppPendingAction,
   findWhatsAppTransactionsByReference,
   getWhatsAppConnectionBySender,
   getWhatsAppPendingActionByCode,
-  getWhatsAppPendingTransactionBySource,
   getWhatsAppProfileTimezone,
   getWhatsAppTransactionOptions,
   linkWhatsAppConnection,
 } from "@/infrastructure/database/repositories/whatsapp-repository";
 import {
   downloadWhatsAppImage,
+  sendWhatsAppInteractiveButtons,
+  sendWhatsAppReaction,
   sendWhatsAppText,
   sendWhatsAppTypingIndicator,
   WhatsAppApiError,
@@ -49,8 +49,9 @@ import {
 } from "@/infrastructure/whatsapp/groq-agent";
 import { divideMoneyByDays, formatMoney } from "@/lib/format-money";
 import {
+  parseWhatsAppActionButtonId,
   parseWhatsAppAttachmentReplacementCommand,
-  parseWhatsAppCommand,
+  parseWhatsAppInboundMessage,
   type WhatsAppBudgetCommand,
   type WhatsAppCommand,
   type WhatsAppTransactionCommand,
@@ -81,25 +82,16 @@ import type {
   WhatsAppTransactionPreview,
 } from "@/infrastructure/database/schema/whatsapp.schema";
 
-const HELP_MESSAGE = [
-  "Perintah Monetra:",
-  "bantuan — lihat daftar perintah",
-  "akun — lihat akun aktif",
-  "kategori masuk atau kategori keluar — lihat kategori",
-  "transaksi [YYYY-MM] — lihat 10 transaksi terakhir atau bulan tertentu",
-  "Kirim foto dengan caption: ganti lampiran <ref> <nomor>",
-  "masuk 5000000 | Salary | Bank | gaji",
-  "keluar 25000 | Food | Cash | makan siang",
-  "transfer 100000 | Bank | Cash | pindah tunai",
-  "koreksi naik 50000 | Cash | saldo awal",
-  "ubah <ref> | keluar 25000 | Food | Cash | makan siang | 2026-12-22",
-  "hapus <ref> — hapus transaksi setelah konfirmasi",
-  "budget — lihat budget; budget buat/ubah/hapus — kelola budget",
-  "insight [YYYY-MM atau YYYY-MM-DD|YYYY-MM-DD] — ringkasan insight",
-  "konfirmasi <kode> — menyetujui perubahan",
-  "batal <kode> — membatalkan perubahan",
-  "Setiap perubahan transaksi atau budget perlu konfirmasi.",
-].join("\n");
+type WhatsAppReply =
+  | string
+  | {
+      text: string;
+      confirmationCode?: string;
+      reactionOnSuccess?: boolean;
+    };
+
+const AI_UNAVAILABLE_MESSAGE =
+  "Asisten AI belum dikonfigurasi. Admin perlu mengatur GROQ_API_KEY agar saya dapat memahami pesan bebas.";
 
 function localDate(timezone: string, now = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -114,16 +106,57 @@ function localDate(timezone: string, now = new Date()) {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+function normalizeResourceName(name: string) {
+  return name
+    .normalize("NFKC")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLocaleLowerCase("id-ID");
+}
+
+function getResourceTokens(name: string) {
+  return normalizeResourceName(name)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+function containsTokenSequence(container: string[], sequence: string[]) {
+  return (
+    sequence.length > 0 &&
+    container.some((_, index) =>
+      sequence.every((token, offset) => container[index + offset] === token),
+    )
+  );
+}
+
+function messageMentionsName(message: string, name: string) {
+  return containsTokenSequence(
+    getResourceTokens(message),
+    getResourceTokens(name),
+  );
+}
+
+function findNameMatches<T extends { name: string }>(
+  items: T[],
+  requestedName: string,
+) {
+  const normalizedRequest = normalizeResourceName(requestedName);
+  const exactMatches = items.filter(
+    (item) => normalizeResourceName(item.name) === normalizedRequest,
+  );
+  if (exactMatches.length) return exactMatches;
+
+  const requestedTokens = getResourceTokens(requestedName);
+  return items.filter((item) =>
+    containsTokenSequence(requestedTokens, getResourceTokens(item.name)),
+  );
+}
+
 function findUniqueByName<T extends { name: string }>(
   items: T[],
   requestedName: string,
 ) {
-  const matching = items.filter(
-    (item) =>
-      item.name.toLocaleLowerCase("id-ID") ===
-      requestedName.toLocaleLowerCase("id-ID"),
-  );
-
+  const matching = findNameMatches(items, requestedName);
   return matching.length === 1 ? matching[0] : null;
 }
 
@@ -141,161 +174,6 @@ async function handleLinkCommand(waId: string, code: string) {
   return existingConnection
     ? "Nomor WhatsApp ini sudah terhubung ke Monetra."
     : "Kode tidak valid atau sudah kedaluwarsa. Buat kode baru dari halaman Profile Monetra.";
-}
-
-async function handleDraftCommand(
-  userId: string,
-  waId: string,
-  messageId: string,
-  command: WhatsAppTransactionCommand & {
-    type: "income" | "expense";
-    categoryName: string;
-  },
-) {
-  const env = getWhatsAppEnv();
-  if (!env.appSecret) {
-    throw new Error("WhatsApp app secret is not configured.");
-  }
-  const confirmationCode = createWhatsAppConfirmationCode(
-    messageId,
-    env.appSecret,
-  );
-  const previousDraft = await getWhatsAppPendingTransactionBySource(
-    userId,
-    waId,
-    messageId,
-  );
-
-  if (previousDraft) {
-    if (previousDraft.status === "confirmed") {
-      return "Transaksi dari pesan ini sudah tersimpan.";
-    }
-    if (
-      previousDraft.status !== "pending" ||
-      previousDraft.expiresAt <= new Date()
-    ) {
-      return "Pesan transaksi ini sudah pernah diterima, tetapi drafnya tidak lagi aktif. Kirim ulang perintah transaksi sebagai pesan baru.";
-    }
-    return formatTransactionPreview(previousDraft, confirmationCode);
-  }
-
-  const options = await getWhatsAppTransactionOptions(userId);
-  const account = findUniqueByName(options.accounts, command.accountName);
-  const category = findUniqueByName(
-    options.categories.filter((item) => item.type === command.type),
-    command.categoryName,
-  );
-
-  if (!account) {
-    return "Akun tidak ditemukan atau namanya ambigu. Kirim akun untuk melihat akun aktif, lalu tulis nama akun persis.";
-  }
-  if (!category) {
-    const categoryCommand =
-      command.type === "income" ? "kategori masuk" : "kategori keluar";
-    return `Kategori tidak ditemukan atau namanya ambigu. Kirim ${categoryCommand}, lalu tulis nama kategori persis.`;
-  }
-
-  let date: string;
-  try {
-    date =
-      command.occurredAt ?? localDate(await getWhatsAppProfileTimezone(userId));
-  } catch (error) {
-    if (error instanceof RangeError) {
-      return "Zona waktu profil tidak valid. Perbarui zona waktu di halaman Profile Monetra.";
-    }
-    throw error;
-  }
-
-  const parsed = transactionSchema.safeParse({
-    type: command.type,
-    amount: command.amount,
-    accountId: account.id,
-    categoryId: category.id,
-    description: command.description,
-    occurredAt: date,
-  });
-
-  if (!parsed.success) {
-    if (parsed.error.issues.some((issue) => issue.path[0] === "occurredAt")) {
-      return "Tanggal tidak valid. Gunakan format YYYY-MM-DD.";
-    }
-    return "Nominal tidak valid. Gunakan angka positif dengan maksimal 4 angka desimal, tanpa pemisah ribuan.";
-  }
-  const occurredAt = new Date(`${parsed.data.occurredAt}T00:00:00.000Z`);
-
-  const pendingResult = await createWhatsAppPendingTransaction(
-    userId,
-    waId,
-    messageId,
-    confirmationCode,
-    {
-      type: command.type,
-      amount: parsed.data.amount,
-      accountId: account.id,
-      categoryId: category.id,
-      description: parsed.data.description || undefined,
-      occurredAt,
-      accountCurrency: account.currency,
-    },
-  );
-
-  if (pendingResult !== "created") {
-    const existingDraft = await getWhatsAppPendingTransactionBySource(
-      userId,
-      waId,
-      messageId,
-    );
-    if (existingDraft?.status === "confirmed") {
-      return "Transaksi dari pesan ini sudah tersimpan.";
-    }
-    if (
-      !existingDraft ||
-      existingDraft.status !== "pending" ||
-      existingDraft.expiresAt <= new Date()
-    ) {
-      return "Pesan transaksi ini sudah pernah diterima, tetapi drafnya tidak lagi aktif. Kirim ulang perintah transaksi sebagai pesan baru.";
-    }
-    return formatTransactionPreview(existingDraft, confirmationCode);
-  }
-
-  return formatTransactionPreview(
-    {
-      type: command.type,
-      amount: command.amount,
-      accountName: account.name,
-      accountCurrency: account.currency,
-      categoryName: category.name,
-      description: command.description,
-      occurredAt,
-    },
-    confirmationCode,
-  );
-}
-
-function formatTransactionPreview(
-  draft: {
-    type: string;
-    amount: string;
-    accountName: string;
-    accountCurrency: string;
-    categoryName: string;
-    description: string | null | undefined;
-    occurredAt: Date;
-  },
-  confirmationCode: string,
-) {
-  return [
-    "Periksa transaksi sebelum disimpan:",
-    `${draft.type === "income" ? "Pemasukan" : "Pengeluaran"}: ${draft.amount} ${draft.accountCurrency}`,
-    `Kategori: ${draft.categoryName}`,
-    `Akun: ${draft.accountName}`,
-    `Tanggal: ${draft.occurredAt.toISOString().slice(0, 10)}`,
-    draft.description ? `Catatan: ${draft.description}` : "",
-    `Balas konfirmasi ${confirmationCode} dalam 15 menit untuk menyimpan.`,
-    `Balas batal ${confirmationCode} untuk membatalkan.`,
-  ]
-    .filter(Boolean)
-    .join("\n");
 }
 
 function transactionTypeLabel(type: string) {
@@ -350,7 +228,6 @@ function formatBudgetDetails(budget: WhatsAppBudgetPreview) {
 
 function formatPendingAction(
   action: WhatsAppPendingActionPayload,
-  confirmationCode: string,
 ) {
   const preview = [
     "Periksa perubahan sebelum diterapkan:",
@@ -358,6 +235,11 @@ function formatPendingAction(
 
   if (action.kind === "transaction-create") {
     preview.push(formatTransactionDetails(action.after));
+    for (const account of action.accountsToCreate ?? []) {
+      preview.push(
+        `Akun baru setelah konfirmasi: ${account.name} (${account.type}), saldo awal 0 ${account.currency}.`,
+      );
+    }
   } else if (action.kind === "transaction-update") {
     preview.push(
       `Sebelum:\n${formatTransactionDetails(action.before)}`,
@@ -384,10 +266,7 @@ function formatPendingAction(
     preview.push(formatBudgetDetails(action.before));
   }
 
-  preview.push(
-    `Balas konfirmasi ${confirmationCode} dalam 15 menit untuk melanjutkan.`,
-    `Balas batal ${confirmationCode} untuk membatalkan.`,
-  );
+  preview.push("Pilih Konfirmasi untuk menerapkan atau Tolak untuk membatalkan. Berlaku 15 menit.");
   return preview.join("\n");
 }
 
@@ -401,7 +280,7 @@ async function createPendingActionReply(
   waId: string,
   messageId: string,
   action: WhatsAppPendingActionPayload,
-): Promise<string> {
+): Promise<WhatsAppReply> {
   const appSecret = getWhatsAppEnv().appSecret;
   if (!appSecret) {
     throw new Error("WhatsApp app secret is not configured.");
@@ -424,23 +303,138 @@ async function createPendingActionReply(
   if (pending.status === "expired") {
     return "Permintaan ini sudah kedaluwarsa. Kirim ulang sebagai pesan baru.";
   }
-  return formatPendingAction(pending.action, confirmationCode);
+  return {
+    text: formatPendingAction(pending.action),
+    confirmationCode,
+  };
+}
+
+function inferNewAccountType(
+  accountName: string,
+): "cash" | "bank" | "ewallet" | "savings" | "other" {
+  const text = accountName.toLocaleLowerCase("id-ID");
+  if (/\b(dana|gopay|ovo|shopeepay|linkaja|e.?wallet)\b/i.test(text)) {
+    return "ewallet";
+  }
+  if (/\b(cash|tunai)\b/i.test(text)) {
+    return "cash";
+  }
+  if (/\b(tabungan|savings)\b/i.test(text)) {
+    return "savings";
+  }
+  if (/\b(bank|bca|bri|bni|mandiri|jenius|cimb|btn)\b/i.test(text)) {
+    return "bank";
+  }
+  return "other";
+}
+
+function inferExplicitCurrency(originalMessage: string) {
+  const code = originalMessage.match(
+    /\b(IDR|USD|EUR|GBP|SGD|AUD|CAD|JPY|MYR)\b/i,
+  )?.[1];
+  if (code) {
+    return code.toUpperCase();
+  }
+  if (/\$/.test(originalMessage)) return "USD";
+  if (/€/.test(originalMessage)) return "EUR";
+  if (/£/.test(originalMessage)) return "GBP";
+  if (/\b(?:rp|rupiah)\b/i.test(originalMessage)) return "IDR";
+  return null;
+}
+
+function inferCurrency(originalMessage: string) {
+  return inferExplicitCurrency(originalMessage) ?? "IDR";
 }
 
 async function prepareTransactionInput(
   userId: string,
   command: WhatsAppTransactionCommand,
   fallbackDate: string,
+  originalMessage: string,
+  allowAccountCreation = false,
 ): Promise<
   | { error: string }
-  | { input: TransactionInput; transaction: WhatsAppTransactionPreview }
+  | {
+      input: TransactionInput;
+      transaction: WhatsAppTransactionPreview;
+      accountsToCreate: Array<{
+        id: string;
+        name: string;
+        type: "cash" | "bank" | "ewallet" | "savings" | "other";
+        currency: string;
+      }>;
+    }
 > {
   const options = await getWhatsAppTransactionOptions(userId);
-  const account = findUniqueByName(options.accounts, command.accountName);
-  const destinationAccount =
+  const accountMatches = findNameMatches(options.accounts, command.accountName);
+  const destinationMatches =
     command.type === "transfer" && command.destinationAccountName
-      ? findUniqueByName(options.accounts, command.destinationAccountName)
-      : null;
+      ? findNameMatches(options.accounts, command.destinationAccountName)
+      : [];
+  if (accountMatches.length > 1 || destinationMatches.length > 1) {
+    return { error: "Nama akun cocok dengan lebih dari satu akun. Ubah nama akun di Monetra agar setiap akun memiliki nama yang unik." };
+  }
+
+  const account = accountMatches[0] ?? null;
+  const destinationAccount = destinationMatches[0] ?? null;
+  const explicitCurrency = inferExplicitCurrency(originalMessage);
+  if (
+    explicitCurrency &&
+    [account, destinationAccount].some(
+      (candidate) => candidate && candidate.currency !== explicitCurrency,
+    )
+  ) {
+    return {
+      error: `Mata uang transaksi (${explicitCurrency}) tidak cocok dengan mata uang akun yang dipilih.`,
+    };
+  }
+  const accountsToCreate: Array<{
+    id: string;
+    name: string;
+    type: "cash" | "bank" | "ewallet" | "savings" | "other";
+    currency: string;
+  }> = [];
+  const defaultCurrency = inferCurrency(originalMessage);
+  const createAccountProposal = (name: string, currency: string) => {
+    const normalizedName = name.trim().replace(/\s+/g, " ");
+    if (!normalizedName || normalizedName.length > 80) return null;
+    const proposal = {
+      id: randomUUID(),
+      name: normalizedName,
+      type: inferNewAccountType(normalizedName),
+      currency,
+    };
+    accountsToCreate.push(proposal);
+    return proposal;
+  };
+
+  let newAccount: (typeof accountsToCreate)[number] | null = null;
+  let newDestinationAccount: (typeof accountsToCreate)[number] | null = null;
+  if (
+    !account &&
+    allowAccountCreation &&
+    messageMentionsName(originalMessage, command.accountName)
+  ) {
+    newAccount = createAccountProposal(
+      command.accountName,
+      command.type === "transfer"
+        ? destinationAccount?.currency ?? defaultCurrency
+        : defaultCurrency,
+    );
+  }
+  if (
+    command.type === "transfer" &&
+    !destinationAccount &&
+    allowAccountCreation &&
+    command.destinationAccountName &&
+    messageMentionsName(originalMessage, command.destinationAccountName)
+  ) {
+    newDestinationAccount = createAccountProposal(
+      command.destinationAccountName,
+      account?.currency ?? newAccount?.currency ?? defaultCurrency,
+    );
+  }
+
   const category =
     (command.type === "income" || command.type === "expense") &&
     command.categoryName
@@ -450,14 +444,20 @@ async function prepareTransactionInput(
         )
       : null;
 
-  if (!account) {
+  if (!account && !newAccount) {
     return {
-      error: "Akun tidak ditemukan atau namanya ambigu. Kirim akun dan gunakan nama akun persis.",
+      error: allowAccountCreation
+        ? "Nama akun tidak terbaca dengan jelas. Sebutkan nama akun yang ingin digunakan."
+        : "Akun tidak ditemukan atau namanya ambigu. Gunakan nama akun yang sudah ada di Monetra.",
     } as const;
   }
-  if (command.type === "transfer" && !destinationAccount) {
+  if (
+    command.type === "transfer" &&
+    !destinationAccount &&
+    !newDestinationAccount
+  ) {
     return {
-      error: "Akun tujuan tidak ditemukan atau namanya ambigu. Kirim akun dan gunakan nama akun persis.",
+      error: "Nama akun tujuan tidak terbaca dengan jelas. Sebutkan akun tujuan yang ingin digunakan.",
     } as const;
   }
   if (
@@ -465,15 +465,15 @@ async function prepareTransactionInput(
     !category
   ) {
     return {
-      error: `Kategori tidak ditemukan atau namanya ambigu. Kirim kategori ${command.type === "income" ? "masuk" : "keluar"} dan gunakan nama persis.`,
+      error: `Kategori ${command.type === "income" ? "pemasukan" : "pengeluaran"} tidak ditemukan atau ambigu. Sebutkan kategori yang tersedia di Monetra.`,
     } as const;
   }
 
   const parsed = transactionSchema.safeParse({
     type: command.type,
     amount: command.amount,
-    accountId: account.id,
-    destinationAccountId: destinationAccount?.id,
+    accountId: account?.id ?? newAccount?.id,
+    destinationAccountId: destinationAccount?.id ?? newDestinationAccount?.id,
     categoryId: category?.id,
     adjustmentDirection: command.adjustmentDirection,
     description: command.description,
@@ -501,28 +501,53 @@ async function prepareTransactionInput(
     occurredAt: new Date(`${parsed.data.occurredAt}T00:00:00.000Z`),
   };
 
-  try {
-    await validateTransaction(userId, input);
-  } catch (error) {
-    if (error instanceof FinanceInputError) {
-      return { error: error.message } as const;
+  if (accountsToCreate.length) {
+    if (
+      input.type === "transfer" &&
+      account &&
+      destinationAccount &&
+      account.id === destinationAccount.id
+    ) {
+      return { error: "Akun asal dan tujuan transfer harus berbeda." };
     }
-    throw error;
+    const sourceCurrency = account?.currency ?? newAccount?.currency;
+    const destinationCurrency =
+      destinationAccount?.currency ?? newDestinationAccount?.currency;
+    if (
+      input.type === "transfer" &&
+      sourceCurrency !== destinationCurrency
+    ) {
+      return {
+        error: "Akun asal dan tujuan transfer harus menggunakan mata uang yang sama.",
+      };
+    }
+  } else {
+    try {
+      await validateTransaction(userId, input);
+    } catch (error) {
+      if (error instanceof FinanceInputError) {
+        return { error: error.message } as const;
+      }
+      throw error;
+    }
   }
 
   const transaction: WhatsAppTransactionPreview = {
     type: input.type,
     amount: input.amount,
-    currency: account.currency,
-    accountName: account.name,
-    destinationAccountName: destinationAccount?.name,
+    currency: account?.currency ?? newAccount?.currency ?? "IDR",
+    accountName: account?.name ?? newAccount?.name ?? command.accountName,
+    destinationAccountName:
+      destinationAccount?.name ??
+      newDestinationAccount?.name ??
+      command.destinationAccountName,
     categoryName: category?.name,
     adjustmentDirection: input.adjustmentDirection,
     description: input.description,
     occurredAt: parsed.data.occurredAt,
   };
 
-  return { input, transaction } as const;
+  return { input, transaction, accountsToCreate } as const;
 }
 
 async function handleAdvancedTransactionCreate(
@@ -530,21 +555,8 @@ async function handleAdvancedTransactionCreate(
   waId: string,
   messageId: string,
   command: WhatsAppTransactionCommand,
-): Promise<string> {
-  if (command.type === "income" || command.type === "expense") {
-    if (!command.categoryName) {
-      return "Kategori wajib diisi. Gunakan format MASUK/KELUAR dengan nama kategori.";
-    }
-    return handleDraftCommand(userId, waId, messageId, {
-      type: command.type,
-      amount: command.amount,
-      accountName: command.accountName,
-      categoryName: command.categoryName,
-      description: command.description,
-      occurredAt: command.occurredAt,
-    });
-  }
-
+  originalMessage: string,
+): Promise<WhatsAppReply> {
   let fallbackDate: string;
   try {
     fallbackDate =
@@ -560,6 +572,8 @@ async function handleAdvancedTransactionCreate(
     userId,
     command,
     fallbackDate,
+    originalMessage,
+    true,
   );
   if ("error" in prepared) {
     return prepared.error;
@@ -573,6 +587,9 @@ async function handleAdvancedTransactionCreate(
       occurredAt: prepared.input.occurredAt.toISOString(),
     },
     after: prepared.transaction,
+    ...(prepared.accountsToCreate.length
+      ? { accountsToCreate: prepared.accountsToCreate }
+      : {}),
   };
   return createPendingActionReply(userId, waId, messageId, action);
 }
@@ -587,7 +604,7 @@ async function resolveTransactionReference(
   const matches = await findWhatsAppTransactionsByReference(userId, reference);
   if (!matches.length) {
     return {
-      error: "Transaksi tidak ditemukan. Kirim transaksi untuk melihat referensi.",
+      error: "Transaksi tidak ditemukan. Minta daftar transaksi terbaru agar saya dapat membantu memilihnya.",
     } as const;
   }
   if (matches.length > 1) {
@@ -599,7 +616,7 @@ async function resolveTransactionReference(
   const match = matches.at(0);
   if (!match) {
     return {
-      error: "Transaksi tidak ditemukan. Kirim transaksi untuk melihat referensi.",
+      error: "Transaksi tidak ditemukan. Minta daftar transaksi terbaru agar saya dapat membantu memilihnya.",
     } as const;
   }
   const before: WhatsAppTransactionPreview = {
@@ -627,7 +644,7 @@ async function handleTransactionUpdate(
   messageId: string,
   reference: string,
   command: WhatsAppTransactionCommand,
-): Promise<string> {
+): Promise<WhatsAppReply> {
   const resolved = await resolveTransactionReference(userId, reference);
   if ("error" in resolved) {
     return resolved.error;
@@ -637,6 +654,7 @@ async function handleTransactionUpdate(
     userId,
     command,
     resolved.before.occurredAt,
+    "",
   );
   if ("error" in prepared) {
     return prepared.error;
@@ -659,7 +677,7 @@ async function handleTransactionDelete(
   waId: string,
   messageId: string,
   reference: string,
-): Promise<string> {
+): Promise<WhatsAppReply> {
   const resolved = await resolveTransactionReference(userId, reference);
   if ("error" in resolved) {
     return resolved.error;
@@ -679,10 +697,10 @@ async function handleAttachmentReplacementRequest(
   caption: string,
   mediaId: string,
   sourceMimeType: string,
-): Promise<string> {
+): Promise<WhatsAppReply> {
   const command = parseWhatsAppAttachmentReplacementCommand(caption);
   if (!command) {
-    return "Tambahkan caption dengan format: ganti lampiran <ref> <nomor>.";
+    return "Untuk mengganti foto transaksi, gunakan caption: ganti lampiran <ref> <nomor>.";
   }
   if (
     sourceMimeType !== "image/jpeg" &&
@@ -701,7 +719,7 @@ async function handleAttachmentReplacementRequest(
   );
   const attachment = attachments[command.attachmentNumber - 1];
   if (!attachment) {
-    return `Lampiran nomor ${command.attachmentNumber} tidak ditemukan. Kirim transaksi untuk melihat nomor lampirannya.`;
+    return `Lampiran nomor ${command.attachmentNumber} tidak ditemukan. Minta daftar transaksi untuk melihat nomor lampiran yang tersedia.`;
   }
   if (!attachment.mimeType.startsWith("image/")) {
     return "Hanya lampiran gambar yang dapat diganti melalui WhatsApp.";
@@ -766,7 +784,7 @@ async function handleTransactionList(userId: string, month?: string) {
   if (!transactions.length) {
     return month
       ? `Tidak ada transaksi pada ${month}.`
-      : "Belum ada transaksi. Tambahkan dengan perintah MASUK, KELUAR, TRANSFER, atau KOREKSI.";
+      : "Belum ada transaksi. Jelaskan transaksi yang ingin dicatat dengan bahasa bebas.";
   }
 
   const attachments = await getAttachmentsForTransactions(
@@ -835,7 +853,7 @@ async function resolveBudgetReference(
 
   if (!matches.length) {
     return {
-      error: "Budget tidak ditemukan. Kirim budget untuk melihat referensi.",
+      error: "Budget tidak ditemukan. Minta daftar budget agar saya dapat membantu memilihnya.",
     } as const;
   }
   if (matches.length > 1) {
@@ -847,7 +865,7 @@ async function resolveBudgetReference(
   const match = matches.at(0);
   if (!match) {
     return {
-      error: "Budget tidak ditemukan. Kirim budget untuk melihat referensi.",
+      error: "Budget tidak ditemukan. Minta daftar budget agar saya dapat membantu memilihnya.",
     } as const;
   }
   const before: WhatsAppBudgetPreview = {
@@ -878,7 +896,7 @@ async function prepareBudgetInput(
   const category = findUniqueByName(categories, command.categoryName);
   if (!category) {
     return {
-      error: "Kategori pengeluaran tidak ditemukan atau namanya ambigu. Kirim kategori keluar dan gunakan nama persis.",
+      error: "Kategori pengeluaran tidak ditemukan atau ambigu. Sebutkan kategori yang tersedia di Monetra.",
     } as const;
   }
 
@@ -907,7 +925,7 @@ async function prepareBudgetInput(
 async function handleBudgetList(userId: string) {
   const budgets = await getBudgets(userId);
   if (!budgets.length) {
-    return "Belum ada budget. Gunakan budget buat untuk menambahkan budget.";
+    return "Belum ada budget. Jelaskan budget yang ingin dibuat dengan bahasa bebas.";
   }
 
   const lines = budgets.slice(0, 15).map((budget) => {
@@ -922,7 +940,7 @@ async function handleBudgetCreate(
   waId: string,
   messageId: string,
   command: WhatsAppBudgetCommand,
-): Promise<string> {
+): Promise<WhatsAppReply> {
   const prepared = await prepareBudgetInput(userId, command);
   if ("error" in prepared) {
     return prepared.error;
@@ -943,7 +961,7 @@ async function handleBudgetUpdate(
   messageId: string,
   reference: string,
   command: WhatsAppBudgetCommand,
-): Promise<string> {
+): Promise<WhatsAppReply> {
   const resolved = await resolveBudgetReference(userId, reference);
   if ("error" in resolved) {
     return resolved.error;
@@ -967,7 +985,7 @@ async function handleBudgetDelete(
   waId: string,
   messageId: string,
   reference: string,
-): Promise<string> {
+): Promise<WhatsAppReply> {
   const resolved = await resolveBudgetReference(userId, reference);
   if ("error" in resolved) {
     return resolved.error;
@@ -1010,7 +1028,7 @@ async function handleInsights(
       !validDateString(requestedEnd) ||
       requestedStart > requestedEnd
     ) {
-      return "Periode insight tidak valid. Gunakan insight YYYY-MM atau insight YYYY-MM-DD|YYYY-MM-DD.";
+      return "Periode laporan tidak valid. Sebutkan bulan atau rentang tanggal yang valid.";
     }
     start = requestedStart;
     end = requestedEnd;
@@ -1026,7 +1044,7 @@ async function handleInsights(
       throw error;
     }
     if (!validDateString(anchorDate)) {
-      return "Periode insight tidak valid. Gunakan format tanggal YYYY-MM-DD.";
+      return "Periode laporan tidak valid. Sebutkan bulan atau rentang tanggal yang valid.";
     }
     const year = Number(anchorDate.slice(0, 4));
     const month = Number(anchorDate.slice(5, 7));
@@ -1125,48 +1143,9 @@ async function handleLinkedCommand(
   messageId: string,
   command: WhatsAppCommand,
   originalMessage: string,
-): Promise<string> {
-  if (command.kind === "help") {
-    return HELP_MESSAGE;
-  }
-
-  if (command.kind === "unknown") {
-    let agentResult;
-    try {
-      agentResult = await answerWithGroqAgent(userId, originalMessage);
-    } catch (error) {
-      const diagnostic =
-        error instanceof GroqAgentError
-          ? error.diagnostic
-          : {
-              stage: "agent-runtime",
-              errorName: error instanceof Error ? error.name : "UnknownError",
-            };
-      console.error("Groq WhatsApp agent failed.", diagnostic);
-      return "Asisten AI sementara tidak tersedia. Periksa log server untuk kode diagnostik, lalu coba lagi.";
-    }
-
-    if (agentResult?.kind === "action") {
-      try {
-        return await handleLinkedCommand(
-          userId,
-          waId,
-          messageId,
-          agentResult.command,
-          originalMessage,
-        );
-      } catch (error) {
-        console.error("WhatsApp AI action preview failed.", {
-          errorName: error instanceof Error ? error.name : "UnknownError",
-        });
-        throw error;
-      }
-    }
-    return agentResult?.text ?? HELP_MESSAGE;
-  }
-
+): Promise<WhatsAppReply> {
   if (command.kind === "link") {
-    return "Nomor WhatsApp ini sudah terhubung ke Monetra.";
+    return "Nomor WhatsApp ini sudah terhubung ke Monetra. Silakan tanyakan saldo, transaksi, budget, atau laporan dengan bahasa bebas.";
   }
 
   if (command.kind === "accounts") {
@@ -1197,7 +1176,13 @@ async function handleLinkedCommand(
   }
 
   if (command.kind === "draft") {
-    return handleAdvancedTransactionCreate(userId, waId, messageId, command);
+    return handleAdvancedTransactionCreate(
+      userId,
+      waId,
+      messageId,
+      command,
+      originalMessage,
+    );
   }
 
   if (command.kind === "transaction-update") {
@@ -1358,7 +1343,10 @@ async function handleLinkedCommand(
             });
             return "Foto transaksi berhasil diganti, tetapi foto lama belum dapat dihapus dari penyimpanan.";
           }
-          return "Foto transaksi berhasil diganti di Monetra.";
+          return {
+            text: "Foto transaksi berhasil diganti di Monetra.",
+            reactionOnSuccess: true,
+          };
         }
 
         try {
@@ -1378,7 +1366,10 @@ async function handleLinkedCommand(
       }
 
       if (actionResult === "confirmed") {
-        return "Perubahan berhasil diterapkan di Monetra.";
+        return {
+          text: "Perubahan berhasil diterapkan di Monetra.",
+          reactionOnSuccess: true,
+        };
       }
       if (actionResult === "already-confirmed") {
         return "Perubahan dengan kode tersebut sudah diterapkan.";
@@ -1399,7 +1390,10 @@ async function handleLinkedCommand(
         messageId,
       );
       if (result === "confirmed") {
-        return "Transaksi berhasil disimpan di Monetra.";
+        return {
+          text: "Transaksi berhasil disimpan di Monetra.",
+          reactionOnSuccess: true,
+        };
       }
       if (result === "already-confirmed") {
         return "Transaksi dengan kode tersebut sudah tersimpan.";
@@ -1424,19 +1418,24 @@ async function handleLinkedCommand(
     }
   }
 
-  return HELP_MESSAGE;
+  return "Saya belum memahami permintaan itu. Coba jelaskan lebih spesifik.";
 }
 
 async function handleMessage(message: WhatsAppWebhookMessage) {
   const body = message.text?.body;
-  const command = body
-    ? parseWhatsAppCommand(body)
-    : { kind: "unknown" as const };
+  const inbound = body ? parseWhatsAppInboundMessage(body) : null;
 
-  if (command.kind === "link") {
+  if (inbound?.kind === "connect") {
     await sendWhatsAppText(
       message.from,
-      await handleLinkCommand(message.from, command.code),
+      await handleLinkCommand(message.from, inbound.code),
+    );
+    return;
+  }
+  if (inbound?.kind === "invalid-connect") {
+    await sendWhatsAppText(
+      message.from,
+      "Format penautan: .connect <kode> (kode terdiri dari 16 karakter).",
     );
     return;
   }
@@ -1445,7 +1444,72 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
   if (!connection) {
     await sendWhatsAppText(
       message.from,
-      "Tautkan nomor ini dari halaman Profile Monetra. Buat kode sekali pakai, lalu kirim hubungkan <kode> ke nomor WhatsApp bisnis Monetra.",
+      "Nomor ini belum tertaut. Buat kode dari halaman Profile Monetra, lalu kirim .connect <kode> ke nomor WhatsApp bisnis Monetra.",
+    );
+    return;
+  }
+
+  const buttonReplyId = message.interactive?.button_reply?.id;
+  if (message.type === "interactive" && buttonReplyId) {
+    const buttonAction = parseWhatsAppActionButtonId(buttonReplyId);
+    if (!buttonAction) {
+      await sendWhatsAppText(
+        message.from,
+        "Pilihan ini tidak valid atau sudah kedaluwarsa. Kirim permintaan baru.",
+      );
+      return;
+    }
+
+    const { action, code } = buttonAction;
+    if (action === "reject") {
+      const reply = await handleLinkedCommand(
+        connection.userId,
+        message.from,
+        message.id,
+        { kind: "cancel", code },
+        "",
+      );
+      await sendWhatsAppText(
+        message.from,
+        typeof reply === "string" ? reply : reply.text,
+      );
+      return;
+    }
+
+    const processingMessageId = await sendWhatsAppText(
+      message.from,
+      "⏳ Sedang memproses perubahan Anda...",
+    );
+    let reply: WhatsAppReply;
+    try {
+      reply = await handleLinkedCommand(
+        connection.userId,
+        message.from,
+        message.id,
+        { kind: "confirm", code },
+        "",
+      );
+    } catch (error) {
+      console.error("WhatsApp button confirmation failed.", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+      reply =
+        "Perubahan belum dapat disimpan karena terjadi kendala. Coba tekan Konfirmasi lagi.";
+    }
+
+    if (typeof reply !== "string" && reply.reactionOnSuccess) {
+      try {
+        await sendWhatsAppReaction(message.from, processingMessageId, "✅");
+      } catch (error) {
+        console.warn("WhatsApp success reaction failed.", {
+          status: error instanceof WhatsAppApiError ? error.status : undefined,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
+      }
+    }
+    await sendWhatsAppText(
+      message.from,
+      typeof reply === "string" ? reply : reply.text,
     );
     return;
   }
@@ -1468,17 +1532,18 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
       message.image.id,
       message.image.mime_type,
     );
-    await sendWhatsAppText(message.from, reply);
+    await sendWhatsAppReply(message.from, reply);
     return;
   }
 
   if (message.type !== "text" || !message.text?.body) {
     await sendWhatsAppText(
       message.from,
-      "Bot menerima pesan teks dan foto untuk mengganti lampiran transaksi. Kirim bantuan untuk melihat format perintah.",
+      "Bot menerima pesan teks dan foto. Untuk mengganti foto transaksi, tulis ganti lampiran <ref> <nomor> pada caption.",
     );
     return;
   }
+  const messageBody = message.text.body;
 
   try {
     await sendWhatsAppTypingIndicator(message.id);
@@ -1489,14 +1554,88 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
     });
   }
 
-  const reply = await handleLinkedCommand(
-    connection.userId,
-    message.from,
-    message.id,
-    command,
-    body ?? "",
+  let agentResult;
+  try {
+    agentResult = await answerWithGroqAgent(connection.userId, messageBody);
+  } catch (error) {
+    const diagnostic =
+      error instanceof GroqAgentError
+        ? error.diagnostic
+        : {
+            stage: "agent-runtime",
+            errorName: error instanceof Error ? error.name : "UnknownError",
+          };
+    console.error("Groq WhatsApp agent failed.", diagnostic);
+    await sendWhatsAppText(
+      message.from,
+      "Asisten AI sementara tidak tersedia. Coba lagi nanti atau hubungi admin Monetra.",
+    );
+    return;
+  }
+
+  if (!agentResult) {
+    await sendWhatsAppText(message.from, AI_UNAVAILABLE_MESSAGE);
+    return;
+  }
+
+  let reply: WhatsAppReply;
+  if (agentResult.kind === "action") {
+    try {
+      reply = await handleLinkedCommand(
+        connection.userId,
+        message.from,
+        message.id,
+        agentResult.command,
+        messageBody,
+      );
+    } catch (error) {
+      console.error("WhatsApp AI action preview failed.", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+      throw error;
+    }
+  } else {
+    reply = agentResult.text;
+  }
+  await sendWhatsAppReply(message.from, reply);
+}
+
+async function sendWhatsAppReply(waId: string, reply: WhatsAppReply) {
+  if (typeof reply !== "string" && reply.confirmationCode) {
+    if (reply.text.length > 1024) {
+      await sendWhatsAppText(waId, reply.text);
+      await sendWhatsAppInteractiveButtons(
+        waId,
+        "Pilih tindakan untuk preview di atas. Berlaku 15 menit.",
+        [
+          {
+            id: `confirm:${reply.confirmationCode}`,
+            title: "Konfirmasi",
+          },
+          {
+            id: `reject:${reply.confirmationCode}`,
+            title: "Tolak",
+          },
+        ],
+      );
+      return;
+    }
+    await sendWhatsAppInteractiveButtons(waId, reply.text, [
+      {
+        id: `confirm:${reply.confirmationCode}`,
+        title: "Konfirmasi",
+      },
+      {
+        id: `reject:${reply.confirmationCode}`,
+        title: "Tolak",
+      },
+    ]);
+    return;
+  }
+  await sendWhatsAppText(
+    waId,
+    typeof reply === "string" ? reply : reply.text,
   );
-  await sendWhatsAppText(message.from, reply);
 }
 
 export async function handleWhatsAppWebhook(

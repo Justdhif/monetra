@@ -6,11 +6,69 @@ import {
   MAX_ATTACHMENT_BYTES,
 } from "@/lib/validators/attachment-validation";
 
+type WhatsAppReplyButton = {
+  id: string;
+  title: string;
+};
+
 export class WhatsAppApiError extends Error {
   constructor(readonly status: number) {
     super("The WhatsApp Cloud API request failed.");
     this.name = "WhatsAppApiError";
   }
+}
+
+async function getOutboundMessageId(response: Response) {
+  const payload: unknown = await response.json();
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    "messages" in payload &&
+    Array.isArray(payload.messages) &&
+    typeof payload.messages[0] === "object" &&
+    payload.messages[0] !== null &&
+    "id" in payload.messages[0] &&
+    typeof payload.messages[0].id === "string"
+  ) {
+    return payload.messages[0].id;
+  }
+
+  throw new Error("WhatsApp did not return an outbound message ID.");
+}
+
+function getRecipient(waId: string) {
+  return /^[0-9]+$/.test(waId) ? { to: waId } : { recipient: waId };
+}
+
+async function sendWhatsAppMessage(waId: string, payload: object) {
+  const env = getWhatsAppEnv();
+  if (!env.configured || !env.accessToken || !env.phoneNumberId) {
+    throw new Error("WhatsApp Cloud API is not configured.");
+  }
+
+  const response = await fetch(
+    `https://graph.facebook.com/${env.graphApiVersion}/${env.phoneNumberId}/messages`,
+    {
+      method: "POST",
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        Authorization: `Bearer ${env.accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        ...getRecipient(waId),
+        ...payload,
+      }),
+    },
+  );
+
+  if (!response.ok) {
+    throw new WhatsAppApiError(response.status);
+  }
+  return getOutboundMessageId(response);
 }
 
 export class WhatsAppMediaError extends Error {
@@ -125,37 +183,45 @@ export async function downloadWhatsAppImage(mediaId: string) {
 }
 
 export async function sendWhatsAppText(waId: string, body: string) {
-  const env = getWhatsAppEnv();
-  if (!env.configured || !env.accessToken || !env.phoneNumberId) {
-    throw new Error("WhatsApp Cloud API is not configured.");
+  return sendWhatsAppMessage(waId, {
+    type: "text",
+    text: { preview_url: false, body },
+  });
+}
+
+export async function sendWhatsAppInteractiveButtons(
+  waId: string,
+  body: string,
+  buttons: [WhatsAppReplyButton, WhatsAppReplyButton],
+) {
+  if (body.length > 1024) {
+    throw new Error("WhatsApp interactive preview exceeds 1024 characters.");
   }
 
-  const recipient = /^[0-9]+$/.test(waId)
-    ? { to: waId }
-    : { recipient: waId };
-  const response = await fetch(
-    `https://graph.facebook.com/${env.graphApiVersion}/${env.phoneNumberId}/messages`,
-    {
-      method: "POST",
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
-      headers: {
-        Authorization: `Bearer ${env.accessToken}`,
-        "Content-Type": "application/json",
+  return sendWhatsAppMessage(waId, {
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text: body },
+      action: {
+        buttons: buttons.map((button) => ({
+          type: "reply",
+          reply: { id: button.id, title: button.title },
+        })),
       },
-      body: JSON.stringify({
-        messaging_product: "whatsapp",
-        recipient_type: "individual",
-        ...recipient,
-        type: "text",
-        text: { preview_url: false, body },
-      }),
     },
-  );
+  });
+}
 
-  if (!response.ok) {
-    throw new WhatsAppApiError(response.status);
-  }
+export async function sendWhatsAppReaction(
+  waId: string,
+  messageId: string,
+  emoji: string,
+) {
+  return sendWhatsAppMessage(waId, {
+    type: "reaction",
+    reaction: { message_id: messageId, emoji },
+  });
 }
 
 export async function sendWhatsAppTypingIndicator(messageId: string) {

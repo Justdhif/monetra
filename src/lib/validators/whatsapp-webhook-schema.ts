@@ -12,6 +12,17 @@ const whatsappMessageSchema = z.object({
       caption: z.string().max(4096).optional(),
     })
     .optional(),
+  interactive: z
+    .object({
+      type: z.string().min(1).max(40),
+      button_reply: z
+        .object({
+          id: z.string().min(1).max(256),
+          title: z.string().min(1).max(20),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 
 export const whatsappWebhookSchema = z.object({

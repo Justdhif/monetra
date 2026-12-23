@@ -3,7 +3,9 @@ import { createHmac } from "node:crypto";
 import test from "node:test";
 import {
   parseWhatsAppAttachmentReplacementCommand,
-  parseWhatsAppCommand,
+  parseWhatsAppActionButtonId,
+  parseWhatsAppActionCommand,
+  parseWhatsAppInboundMessage,
 } from "../src/lib/whatsapp-command.ts";
 import {
   createWhatsAppConfirmationCode,
@@ -14,12 +16,11 @@ import {
 import { whatsappWebhookSchema } from "../src/lib/validators/whatsapp-webhook-schema.ts";
 import { hasValidImageSignature } from "../src/lib/validators/attachment-validation.ts";
 
-test("parses income and expense drafts without converting money to numbers", () => {
-  assert.deepEqual(parseWhatsAppCommand("bantuan"), { kind: "help" });
-  assert.deepEqual(parseWhatsAppCommand("help"), { kind: "help" });
-  assert.deepEqual(parseWhatsAppCommand("menu"), { kind: "help" });
+test("parses internal transaction proposals without converting money to numbers", () => {
+  assert.deepEqual(parseWhatsAppActionCommand("bantuan"), { kind: "help" });
+  assert.deepEqual(parseWhatsAppActionCommand("help"), { kind: "help" });
   assert.deepEqual(
-    parseWhatsAppCommand("keluar 1250.2500 | Food | Cash | makan siang"),
+    parseWhatsAppActionCommand("keluar 1250.2500 | Food | Cash | makan siang"),
     {
       kind: "draft",
       type: "expense",
@@ -29,29 +30,46 @@ test("parses income and expense drafts without converting money to numbers", () 
       description: "makan siang",
     },
   );
-  assert.equal(parseWhatsAppCommand("masuk 100000 | Salary | Bank").type, "income");
   assert.equal(
-    parseWhatsAppCommand("konfirmasi 0123456789ABCDEF").kind,
+    parseWhatsAppActionCommand("masuk 100000 | Salary | Bank").type,
+    "income",
+  );
+  assert.equal(
+    parseWhatsAppActionCommand("hubungkan 0123456789abcdef").kind,
+    "link",
+  );
+  assert.equal(
+    parseWhatsAppActionCommand("konfirmasi 0123456789ABCDEF").kind,
     "confirm",
   );
   assert.equal(
-    parseWhatsAppCommand("KONFIRMASI 0123456789ABCDEF").kind,
+    parseWhatsAppActionCommand("KONFIRMASI 0123456789ABCDEF").kind,
     "confirm",
   );
 });
 
-test("rejects malformed or ambiguous transaction commands", () => {
-  assert.equal(parseWhatsAppCommand("keluar 1.000,00 | Food | Cash").kind, "unknown");
-  assert.equal(parseWhatsAppCommand("keluar 100 | Food").kind, "unknown");
+test("rejects malformed or ambiguous internal transaction proposals", () => {
   assert.equal(
-    parseWhatsAppCommand("keluar 100 | Food | Cash | " + "x".repeat(201)).kind,
+    parseWhatsAppActionCommand("keluar 1.000,00 | Food | Cash").kind,
+    "unknown",
+  );
+  assert.equal(
+    parseWhatsAppActionCommand("keluar 100 | Food").kind,
+    "unknown",
+  );
+  assert.equal(
+    parseWhatsAppActionCommand(
+      "keluar 100 | Food | Cash | " + "x".repeat(201),
+    ).kind,
     "unknown",
   );
 });
 
 test("parses image attachment replacement captions with bounded attachment numbers", () => {
   assert.deepEqual(
-    parseWhatsAppAttachmentReplacementCommand("ganti lampiran deadbeef 2"),
+    parseWhatsAppAttachmentReplacementCommand(
+      "ganti lampiran deadbeef 2",
+    ),
     { reference: "deadbeef", attachmentNumber: 2 },
   );
   assert.deepEqual(
@@ -64,11 +82,13 @@ test("parses image attachment replacement captions with bounded attachment numbe
     },
   );
   assert.equal(
-    parseWhatsAppAttachmentReplacementCommand("ganti lampiran deadbeef 4"),
+    parseWhatsAppAttachmentReplacementCommand(
+      ".trx ganti lampiran deadbeef 4",
+    ),
     null,
   );
   assert.equal(
-    parseWhatsAppAttachmentReplacementCommand("ganti lampiran deadbeef"),
+    parseWhatsAppAttachmentReplacementCommand(".trx ganti lampiran deadbeef"),
     null,
   );
 });
@@ -103,9 +123,11 @@ test("validates WhatsApp image bytes against their declared image type", () => {
   );
 });
 
-test("parses all supported transaction types with decimal strings and dates", () => {
+test("parses all supported internal transaction proposals", () => {
   assert.deepEqual(
-    parseWhatsAppCommand("transfer 1250.2500 | Bank | Cash | tunai | 2026-12-22"),
+    parseWhatsAppActionCommand(
+      "transfer 1250.2500 | Bank | Cash | tunai | 2026-12-22",
+    ),
     {
       kind: "draft",
       type: "transfer",
@@ -117,7 +139,9 @@ test("parses all supported transaction types with decimal strings and dates", ()
     },
   );
   assert.deepEqual(
-    parseWhatsAppCommand("koreksi turun 0.5000 | Cash | selisih | 2026-12-22"),
+    parseWhatsAppActionCommand(
+      "koreksi turun 0.5000 | Cash | selisih | 2026-12-22",
+    ),
     {
       kind: "draft",
       type: "adjustment",
@@ -129,20 +153,20 @@ test("parses all supported transaction types with decimal strings and dates", ()
     },
   );
   assert.equal(
-    parseWhatsAppCommand(
+    parseWhatsAppActionCommand(
       "ubah deadbeef | keluar 25 | Food | Cash | makan | 2026-12-22",
     ).kind,
     "transaction-update",
   );
   assert.deepEqual(
-    parseWhatsAppCommand("hapus deadbeef"),
+    parseWhatsAppActionCommand("hapus deadbeef"),
     { kind: "transaction-delete", reference: "deadbeef" },
   );
 });
 
-test("parses budget management and insight date range commands", () => {
+test("parses internal budget and insight proposals", () => {
   assert.deepEqual(
-    parseWhatsAppCommand(
+    parseWhatsAppActionCommand(
       "budget buat | Makan bulanan | Food | 500000.50 | IDR | 2026-12-01 | 2026-12-31",
     ),
     {
@@ -157,32 +181,68 @@ test("parses budget management and insight date range commands", () => {
       },
     },
   );
-  assert.deepEqual(parseWhatsAppCommand("budget"), { kind: "budget-list" });
-  assert.deepEqual(parseWhatsAppCommand("budget hapus deadbeef"), {
+  assert.deepEqual(parseWhatsAppActionCommand("budget"), { kind: "budget-list" });
+  assert.deepEqual(parseWhatsAppActionCommand("budget hapus deadbeef"), {
     kind: "budget-delete",
     reference: "deadbeef",
   });
   assert.equal(
-    parseWhatsAppCommand(
+    parseWhatsAppActionCommand(
       "budget ubah deadbeef | Makan bulanan | Food | 600000 | IDR | 2026-12-01 | 2026-12-31",
     ).kind,
     "budget-update",
   );
-  assert.deepEqual(parseWhatsAppCommand("insight 2026-12"), {
+  assert.deepEqual(parseWhatsAppActionCommand("insight 2026-12"), {
     kind: "insights",
     start: "2026-12-01",
   });
-  assert.deepEqual(parseWhatsAppCommand("insight 2026-12-01|2026-12-31"), {
+  assert.deepEqual(parseWhatsAppActionCommand("insight 2026-12-01|2026-12-31"), {
     kind: "insights",
     start: "2026-12-01",
     end: "2026-12-31",
   });
   assert.equal(
-    parseWhatsAppCommand(
+    parseWhatsAppActionCommand(
       "budget buat | Invalid | Food | 500000 | rupiah | 2026-12-01 | 2026-12-31",
     ).kind,
     "unknown",
   );
+});
+
+test("only .connect is parsed as an inbound command; all other text stays free text", () => {
+  assert.deepEqual(
+    parseWhatsAppInboundMessage(".connect 0123456789abcdef"),
+    { kind: "connect", code: "0123456789ABCDEF" },
+  );
+  assert.deepEqual(
+    parseWhatsAppInboundMessage(
+      "tadi gw baru aja dapet uang cash senilai 60 ribu",
+    ),
+    {
+      kind: "free-text",
+      text: "tadi gw baru aja dapet uang cash senilai 60 ribu",
+    },
+  );
+  assert.deepEqual(
+    parseWhatsAppInboundMessage(".trx tadi dapat 60 ribu"),
+    { kind: "free-text", text: ".trx tadi dapat 60 ribu" },
+  );
+  assert.deepEqual(
+    parseWhatsAppInboundMessage(".connect nope"),
+    { kind: "invalid-connect" },
+  );
+});
+
+test("parses only valid WhatsApp confirmation button payloads", () => {
+  assert.deepEqual(
+    parseWhatsAppActionButtonId("confirm:0123456789abcdef"),
+    { action: "confirm", code: "0123456789ABCDEF" },
+  );
+  assert.deepEqual(
+    parseWhatsAppActionButtonId("reject:0123456789ABCDEF"),
+    { action: "reject", code: "0123456789ABCDEF" },
+  );
+  assert.equal(parseWhatsAppActionButtonId("confirm:short"), null);
 });
 
 test("accepts valid Meta signatures and rejects modified or missing signatures", () => {
@@ -222,7 +282,7 @@ test("validates inbound WhatsApp text messages and sender identifiers", () => {
                   id: "wamid.1",
                   from: "628123456789",
                   type: "text",
-                  text: { body: "BANTUAN" },
+                  text: { body: ".help" },
                 },
               ],
             },
@@ -250,7 +310,7 @@ test("validates inbound WhatsApp text messages and sender identifiers", () => {
                     image: {
                       id: "media-123",
                       mime_type: "image/jpeg",
-                      caption: "ganti lampiran deadbeef 1",
+                      caption: ".trx ganti lampiran deadbeef 1",
                     },
                   },
                 ],
@@ -277,7 +337,7 @@ test("validates inbound WhatsApp text messages and sender identifiers", () => {
                     id: "wamid.2",
                     from: "invalid sender",
                     type: "text",
-                    text: { body: "BANTUAN" },
+                    text: { body: ".help" },
                   },
                 ],
               },
@@ -287,5 +347,37 @@ test("validates inbound WhatsApp text messages and sender identifiers", () => {
       ],
     }).success,
     false,
+  );
+  assert.equal(
+    whatsappWebhookSchema.safeParse({
+      ...payload,
+      entry: [
+        {
+          changes: [
+            {
+              field: "messages",
+              value: {
+                metadata: { phone_number_id: "123" },
+                messages: [
+                  {
+                    id: "wamid.button",
+                    from: "628123456789",
+                    type: "interactive",
+                    interactive: {
+                      type: "button_reply",
+                      button_reply: {
+                        id: "confirm:0123456789ABCDEF",
+                        title: "Konfirmasi",
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    }).success,
+    true,
   );
 });
