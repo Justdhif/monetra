@@ -25,6 +25,8 @@ Bandingkan pemasukan dan pengeluaran bulan ini
 
 The assistant supports account balances, transaction and budget reads and changes, and financial reports. Clear income/expense statements with an amount are prepared directly as transaction previews; the assistant should not ask whether the user intends to record a clearly stated event. Category and existing account names are matched against the linked user's active records.
 
+Read requests keep the scope the user asked for. For example, `lihat semua transaksi hari ini` returns only transactions dated today in the user's profile time zone; `transaksi bulan ini` returns the current month; and `seluruh transaksi akun saya` requests the broader account list. The assistant should not append a second AI-generated list or broaden a date-specific request.
+
 If a clearly named account does not exist, the preview identifies the proposed account and its defaults before anything is written: account type is inferred from the message (otherwise `other`), currency is inferred if specified (otherwise `IDR`), and opening balance is `0`. The account and transaction are created atomically only after the user chooses **Konfirmasi**.
 
 Every transaction or budget mutation shows a preview with **Konfirmasi** and **Tolak** buttons and expires after 15 minutes. On confirmation, Monetra sends a processing status before applying the mutation, then replies with the result. Transactions default to the date in the user's Monetra time zone. Reports summarize income, expenses, cash flow, category leaders, recent weekly trends, and active budgets for the requested period. Linking codes expire after 10 minutes and are single-use. Unlink a sender from the Profile page.

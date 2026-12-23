@@ -60,6 +60,7 @@ import {
   GroqAgentError,
 } from "@/infrastructure/whatsapp/groq-agent";
 import { divideMoneyByDays, formatMoney } from "@/lib/format-money";
+import { getWhatsAppTransactionListRange } from "@/lib/whatsapp-transaction-date-range";
 import {
   isWhatsAppAttachmentRequest,
   isWhatsAppPhotoAttachmentRequest,
@@ -68,6 +69,7 @@ import {
   parseWhatsAppAttachmentReplacementCommand,
   parseWhatsAppInboundMessage,
   isWhatsAppMediaTranscriptionRequest,
+  parseWhatsAppTransactionListScope,
   type WhatsAppBudgetCommand,
   type WhatsAppCommand,
   type WhatsAppTransactionCommand,
@@ -1099,17 +1101,33 @@ async function prepareWhatsAppMediaTransaction(
   return { reply, succeeded: true };
 }
 
-async function handleTransactionList(userId: string, month?: string) {
+async function handleTransactionList(
+  userId: string,
+  month?: string,
+  requestedRange?: { start: Date; end: Date; label: string },
+  requestedLabel?: string,
+) {
+  const timezone = await getWhatsAppProfileTimezone(userId);
   const filters: { start?: Date; end?: Date; page: number } = { page: 1 };
-  if (month) {
-    const [year, monthNumber] = month.split("-").map(Number);
-    filters.start = new Date(Date.UTC(year, monthNumber - 1, 1));
-    filters.end = new Date(Date.UTC(year, monthNumber, 1));
+  let label = requestedLabel ?? "terbaru";
+  if (requestedRange) {
+    filters.start = requestedRange.start;
+    filters.end = requestedRange.end;
+    label = requestedRange.label;
+  } else if (month) {
+    const range = getWhatsAppTransactionListRange(
+      "this-month",
+      timezone,
+      `${month}-01`,
+    );
+    filters.start = range.start;
+    filters.end = range.end;
+    label = month;
   }
   const transactions = await getTransactions(userId, filters);
   if (!transactions.length) {
-    return month
-      ? `Tidak ada transaksi pada ${month}.`
+    return requestedRange || month
+      ? `Tidak ada transaksi pada ${label}.`
       : "Belum ada transaksi. Jelaskan transaksi yang ingin dicatat dengan bahasa bebas.";
   }
 
@@ -1125,7 +1143,13 @@ async function handleTransactionList(userId: string, month?: string) {
     attachmentNamesByTransaction.set(attachment.transactionId, names);
   }
 
-  const lines = transactions.slice(0, 10).map((transaction) => {
+  const dateFormatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const lines = transactions.map((transaction) => {
     const identity = `#${transaction.id.slice(0, 8).toUpperCase()}`;
     const detail =
       transaction.type === "transfer"
@@ -1148,18 +1172,26 @@ async function handleTransactionList(userId: string, month?: string) {
       transaction.description && transaction.description.length > 80
         ? `${transaction.description.slice(0, 77)}...`
         : transaction.description;
-    return `${identity} ${transaction.occurredAt.toISOString().slice(0, 10)} · ${transactionTypeLabel(transaction.type)} ${formatMoney(transaction.amount, transaction.currency)} · ${detail}${description ? ` · ${description}` : ""}${attachmentLabel}`;
+    return `${identity} ${dateFormatter.format(transaction.occurredAt)} · ${transactionTypeLabel(transaction.type)} ${formatMoney(transaction.amount, transaction.currency)} · ${detail}${description ? ` · ${description}` : ""}${attachmentLabel}`;
   });
-  const header = `Transaksi${month ? ` ${month}` : " terbaru"}:`;
+  const header = `Transaksi ${label}:`;
   const includedLines: string[] = [];
   let response = header;
   for (const line of lines) {
     if (response.length + line.length + 1 > 3900) {
-      includedLines.push("...daftar dipotong.");
+      includedLines.push("...daftar dipotong; sebagian hasil belum ditampilkan.");
       break;
     }
     includedLines.push(line);
     response += `\n${line}`;
+  }
+  if (
+    lines.length === 50 &&
+    !includedLines.some((line) => line.startsWith("...daftar dipotong;"))
+  ) {
+    includedLines.push(
+      "Menampilkan maksimal 50 transaksi per pesan; sebutkan rentang tanggal untuk mempersempit.",
+    );
   }
   return `${header}\n${includedLines.join("\n")}`;
 }
@@ -2064,6 +2096,46 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
       message.from,
       `Untuk menambahkan foto, kirim fotonya lalu balas foto tersebut. ${WHATSAPP_ATTACHMENT_GUIDANCE}`,
     );
+    return;
+  }
+
+  const transactionListScope =
+    parseWhatsAppTransactionListScope(messageBody);
+  if (transactionListScope) {
+    try {
+      if (transactionListScope === "all") {
+        await sendWhatsAppText(
+          message.from,
+          await handleTransactionList(
+            connection.userId,
+            undefined,
+            undefined,
+            "seluruh akun",
+          ),
+        );
+        return;
+      }
+
+      const timezone = await getWhatsAppProfileTimezone(connection.userId);
+      const range = getWhatsAppTransactionListRange(
+        transactionListScope,
+        timezone,
+        localDate(timezone),
+      );
+      await sendWhatsAppText(
+        message.from,
+        await handleTransactionList(connection.userId, undefined, range),
+      );
+    } catch (error) {
+      if (error instanceof RangeError) {
+        await sendWhatsAppText(
+          message.from,
+          "Zona waktu profil tidak valid. Perbarui zona waktu di halaman Profile Monetra.",
+        );
+        return;
+      }
+      throw error;
+    }
     return;
   }
 

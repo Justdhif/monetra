@@ -44,6 +44,55 @@ export type WhatsAppCommand =
   | ({ kind: "draft" } & WhatsAppTransactionCommand)
   | { kind: "unknown" };
 
+export type WhatsAppTransactionListScope =
+  | "today"
+  | "yesterday"
+  | "this-month"
+  | "all";
+
+export function parseWhatsAppTransactionListScope(
+  input: string,
+): WhatsAppTransactionListScope | null {
+  if (!/\b(?:transaksi|pengeluaran|pemasukan|transfer|koreksi)\b/i.test(input)) {
+    return null;
+  }
+
+  const hasListIntent =
+    /\b(?:lihat|melihat|tampilkan|tunjukkan|cek|daftar|riwayat|history|show)\b/i.test(
+      input,
+    );
+  const asksForAll =
+    /\b(?:semua|seluruh)\b/i.test(input);
+  if (
+    /\b(?:hari ini|today)\b/i.test(input) &&
+    (hasListIntent || asksForAll)
+  ) {
+    return "today";
+  }
+  if (
+    /\b(?:kemarin|yesterday)\b/i.test(input) &&
+    (hasListIntent || asksForAll)
+  ) {
+    return "yesterday";
+  }
+  if (
+    /\b(?:bulan ini|this month)\b/i.test(input) &&
+    (hasListIntent || /^\s*(?:(?:semua|seluruh)\s+)?transaksi\s+(?:bulan ini|this month)\s*[.!?]*\s*$/i.test(input))
+  ) {
+    return "this-month";
+  }
+  if (
+    /\b(?:semua|seluruh)\s+(?:daftar\s+)?(?:transaksi|pengeluaran|pemasukan|transfer|koreksi)\b/i.test(
+      input,
+    ) &&
+    (hasListIntent || /\b(?:akun saya|transaksi saya)\b/i.test(input))
+  ) {
+    return "all";
+  }
+
+  return null;
+}
+
 export type WhatsAppInboundMessage =
   | { kind: "connect"; code: string }
   | { kind: "invalid-connect" }

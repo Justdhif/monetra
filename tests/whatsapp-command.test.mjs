@@ -10,6 +10,7 @@ import {
   parseWhatsAppActionButtonId,
   parseWhatsAppActionCommand,
   parseWhatsAppInboundMessage,
+  parseWhatsAppTransactionListScope,
 } from "../src/lib/whatsapp-command.ts";
 import {
   createWhatsAppConfirmationCode,
@@ -24,6 +25,7 @@ import {
   isSupportedWhatsAppAudioMimeType,
   normalizeWhatsAppMediaMimeType,
 } from "../src/lib/validators/whatsapp-media-validation.ts";
+import { getWhatsAppTransactionListRange } from "../src/lib/whatsapp-transaction-date-range.ts";
 
 test("parses internal transaction proposals without converting money to numbers", () => {
   assert.deepEqual(parseWhatsAppActionCommand("bantuan"), { kind: "help" });
@@ -71,6 +73,60 @@ test("rejects malformed or ambiguous internal transaction proposals", () => {
       "keluar 100 | Food | Cash | " + "x".repeat(201),
     ).kind,
     "unknown",
+  );
+});
+
+test("keeps WhatsApp transaction list reads within the explicitly requested period", () => {
+  assert.equal(
+    parseWhatsAppTransactionListScope(
+      "saya ingin melihat semua transaksi hari ini aja",
+    ),
+    "today",
+  );
+  assert.equal(
+    parseWhatsAppTransactionListScope("tolong lihat transaksi kemarin"),
+    "yesterday",
+  );
+  assert.equal(
+    parseWhatsAppTransactionListScope("transaksi bulan ini"),
+    "this-month",
+  );
+  assert.equal(
+    parseWhatsAppTransactionListScope("seluruh transaksi akun saya"),
+    "all",
+  );
+  assert.equal(
+    parseWhatsAppTransactionListScope("catat transaksi hari ini"),
+    null,
+  );
+  assert.equal(
+    parseWhatsAppTransactionListScope("lihat saldo akun saya"),
+    null,
+  );
+});
+
+test("builds transaction date boundaries in the user's timezone", () => {
+  const jakartaRange = getWhatsAppTransactionListRange(
+    "today",
+    "Asia/Jakarta",
+    "2026-12-23",
+  );
+  assert.equal(jakartaRange.start.toISOString(), "2026-12-22T17:00:00.000Z");
+  assert.equal(jakartaRange.end.toISOString(), "2026-12-23T17:00:00.000Z");
+  assert.equal(jakartaRange.label, "hari ini (23 Desember 2026)");
+
+  const daylightSavingRange = getWhatsAppTransactionListRange(
+    "today",
+    "America/Los_Angeles",
+    "2026-03-08",
+  );
+  assert.equal(
+    daylightSavingRange.start.toISOString(),
+    "2026-03-08T08:00:00.000Z",
+  );
+  assert.equal(
+    daylightSavingRange.end.toISOString(),
+    "2026-03-09T07:00:00.000Z",
   );
 });
 
