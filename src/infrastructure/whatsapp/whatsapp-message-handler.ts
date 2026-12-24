@@ -2142,22 +2142,21 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
       "WhatsApp: Terhubung",
     ].join("\n");
 
+    await sendWhatsAppText(message.from, profileCaption);
+
     if (profile.avatarUrl) {
       try {
         await sendWhatsAppImage(
           message.from,
           profile.avatarUrl,
-          profileCaption,
+          `Foto profil ${profileName}`,
         );
       } catch (error) {
         console.warn("WhatsApp profile avatar could not be sent.", {
           status: error instanceof WhatsAppApiError ? error.status : undefined,
           errorName: error instanceof Error ? error.name : "UnknownError",
         });
-        await sendWhatsAppText(message.from, profileCaption);
       }
-    } else {
-      await sendWhatsAppText(message.from, profileCaption);
     }
 
     await sendWhatsAppInteractiveList(
