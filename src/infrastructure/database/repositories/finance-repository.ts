@@ -1012,6 +1012,8 @@ export async function getTransactionCount(
   filters: {
     query?: string;
     type?: string;
+    amount?: string;
+    currency?: string;
     start?: Date;
     end?: Date;
     accountId?: string;
@@ -1025,6 +1027,10 @@ export async function getTransactionCount(
     ["income", "expense", "transfer", "adjustment"].includes(filters.type)
   ) {
     conditions.push(eq(transactions.type, filters.type));
+  }
+  if (filters.amount) conditions.push(eq(transactions.amount, filters.amount));
+  if (filters.currency) {
+    conditions.push(eq(financialAccounts.currency, filters.currency));
   }
   if (filters.start)
     conditions.push(gte(transactions.occurredAt, filters.start));

@@ -235,6 +235,50 @@ function parseWhatsAppAmount(input: string): string | undefined {
   return `${wholeAmount}${fractionAmount ? `.${fractionAmount}` : ""}`;
 }
 
+export function parseWhatsAppNaturalLanguageTransfer(
+  input: string,
+): WhatsAppCommand | null {
+  const message = input.trim().replace(/[.!?]+\s*$/, "");
+  const actionMatch = message.match(
+    /^(?:(?:tolong|bisa|silakan)\s+)*(?:transfer|pindahkan|memindahkan|pindahin|kirim)\b/i,
+  );
+  if (!actionMatch) return null;
+
+  const remaining = message
+    .slice(actionMatch[0].length)
+    .trim()
+    .replace(/^(?:sebesar|senilai)\s+/i, "");
+  const amountMatch = remaining.match(
+    /^(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,4})?)(?:\s*(ribu|rb|k|juta|jt))?(?=\s|$)\s*/i,
+  );
+  if (!amountMatch) return null;
+
+  const amount = parseWhatsAppAmount(amountMatch[0]);
+  const accountMatch = remaining
+    .slice(amountMatch[0].length)
+    .trim()
+    .match(/^(?:dari|from)\s+(.+?)\s+(?:ke|to)\s+(.+)$/i);
+  const accountName = accountMatch?.[1]?.trim();
+  const destinationAccountName = accountMatch?.[2]?.trim();
+  if (
+    !amount ||
+    !accountName ||
+    !destinationAccountName ||
+    accountName.length > 80 ||
+    destinationAccountName.length > 80
+  ) {
+    return null;
+  }
+
+  return {
+    kind: "draft",
+    type: "transfer",
+    amount,
+    accountName,
+    destinationAccountName,
+  };
+}
+
 export function parseWhatsAppAttachmentIntent(
   input: string,
   hasImageContext = false,

@@ -13,6 +13,7 @@ import {
   getAttachmentsForTransactions,
   getReportTotals,
   getTransactions,
+  getTransactionCount,
   getTransactionAttachments,
   validateTransaction,
 } from "@/infrastructure/database/repositories/finance-repository";
@@ -63,6 +64,7 @@ import {
   GroqAgentError,
 } from "@/infrastructure/whatsapp/groq-agent";
 import { divideMoneyByDays, formatMoney } from "@/lib/format-money";
+import { formatWhatsAppTransactionList } from "@/lib/whatsapp-agent-format";
 import { getWhatsAppTransactionListRange } from "@/lib/whatsapp-transaction-date-range";
 import {
   isWhatsAppAttachmentRequest,
@@ -71,6 +73,7 @@ import {
   parseWhatsAppActionButtonId,
   parseWhatsAppAttachmentReplacementCommand,
   parseWhatsAppInboundMessage,
+  parseWhatsAppNaturalLanguageTransfer,
   isWhatsAppProfileRequest,
   isWhatsAppMediaTranscriptionRequest,
   parseWhatsAppProfileMenuReply,
@@ -919,24 +922,26 @@ async function handlePhotoAttachmentRequest(
       intent.amount,
       currency,
     );
+    const matchingTransactionCount = await getTransactionCount(userId, {
+      type: intent.transactionType,
+      amount: intent.amount,
+      currency,
+    });
     if (!matches.length) {
       return `Saya belum menemukan ${transactionTypeLabel(intent.transactionType).toLocaleLowerCase("id-ID")} sebesar ${formatMoney(intent.amount, currency)}. Pastikan jenis dan nominalnya benar, atau balas dengan referensi transaksi.`;
     }
     if (matches.length > 1) {
-      const choices = matches
-        .slice(0, 5)
-        .map((match) => {
-          const detail = [
-            match.categoryName,
-            match.accountName,
-            match.description,
-          ]
-            .filter(Boolean)
-            .join(" · ");
-          return `#${match.id.toUpperCase()} · ${match.occurredAt.toISOString().slice(0, 10)} · ${formatMoney(match.amount, match.currency)}${detail ? ` · ${detail}` : ""}`;
-        })
-        .join("\n");
-      return `Saya menemukan beberapa transaksi yang cocok. Balas foto ini dengan salah satu referensi lengkap berikut agar lampiran tidak masuk ke transaksi yang salah:\n${choices}`;
+      const choices = matches.map((match) => ({
+        reference: match.id,
+        date: match.occurredAt.toISOString().slice(0, 10),
+        type: match.type,
+        amount: formatMoney(match.amount, match.currency),
+        detail: [match.categoryName, match.accountName]
+          .filter(Boolean)
+          .join(" · "),
+        description: match.description,
+      }));
+      return `Saya menemukan beberapa transaksi yang cocok. Balas foto ini dengan salah satu referensi lengkap berikut agar lampiran tidak masuk ke transaksi yang salah:\n${formatWhatsAppTransactionList("Transaksi yang cocok:", choices, matchingTransactionCount)}`;
     }
 
     const match = matches[0];
@@ -1113,7 +1118,12 @@ async function handleTransactionList(
   requestedLabel?: string,
 ) {
   const timezone = await getWhatsAppProfileTimezone(userId);
-  const filters: { start?: Date; end?: Date; page: number } = { page: 1 };
+  const filters: {
+    start?: Date;
+    end?: Date;
+    page: number;
+    sort: "newest";
+  } = { page: 1, sort: "newest" };
   let label = requestedLabel ?? "terbaru";
   if (requestedRange) {
     filters.start = requestedRange.start;
@@ -1129,16 +1139,26 @@ async function handleTransactionList(
     filters.end = range.end;
     label = month;
   }
-  const transactions = await getTransactions(userId, filters);
+  const [transactions, totalCount] = await Promise.all([
+    getTransactions(userId, filters),
+    getTransactionCount(userId, filters),
+  ]);
   if (!transactions.length) {
     return requestedRange || month
       ? `Tidak ada transaksi pada ${label}.`
       : "Belum ada transaksi. Jelaskan transaksi yang ingin dicatat dengan bahasa bebas.";
   }
 
+  const dateFormatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const displayedTransactions = transactions.slice(0, 10);
   const attachments = await getAttachmentsForTransactions(
     userId,
-    transactions.map((transaction) => transaction.id),
+    displayedTransactions.map((transaction) => transaction.id),
   );
   const attachmentNamesByTransaction = new Map<string, string[]>();
   for (const attachment of attachments) {
@@ -1148,14 +1168,7 @@ async function handleTransactionList(
     attachmentNamesByTransaction.set(attachment.transactionId, names);
   }
 
-  const dateFormatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  const lines = transactions.map((transaction) => {
-    const identity = `#${transaction.id.slice(0, 8).toUpperCase()}`;
+  const lines = displayedTransactions.map((transaction) => {
     const detail =
       transaction.type === "transfer"
         ? `${transaction.accountName} → ${transaction.destinationAccountName ?? "?"}`
@@ -1165,7 +1178,7 @@ async function handleTransactionList(
     const attachmentNames =
       attachmentNamesByTransaction.get(transaction.id) ?? [];
     const attachmentLabel = attachmentNames.length
-      ? ` · Lampiran: ${attachmentNames
+      ? `Lampiran: ${attachmentNames
           .map((fileName, index) => {
             const displayName =
               fileName.length > 32 ? `${fileName.slice(0, 29)}...` : fileName;
@@ -1173,32 +1186,21 @@ async function handleTransactionList(
           })
           .join(", ")}`
       : "";
-    const description =
-      transaction.description && transaction.description.length > 80
-        ? `${transaction.description.slice(0, 77)}...`
-        : transaction.description;
-    return `${identity} ${dateFormatter.format(transaction.occurredAt)} · ${transactionTypeLabel(transaction.type)} ${formatMoney(transaction.amount, transaction.currency)} · ${detail}${description ? ` · ${description}` : ""}${attachmentLabel}`;
+    return {
+      reference: transaction.id.slice(0, 8),
+      date: dateFormatter.format(transaction.occurredAt),
+      type: transaction.type,
+      amount: formatMoney(transaction.amount, transaction.currency),
+      detail,
+      description: transaction.description,
+      attachmentLabel,
+    };
   });
-  const header = `Transaksi ${label}:`;
-  const includedLines: string[] = [];
-  let response = header;
-  for (const line of lines) {
-    if (response.length + line.length + 1 > 3900) {
-      includedLines.push("...daftar dipotong; sebagian hasil belum ditampilkan.");
-      break;
-    }
-    includedLines.push(line);
-    response += `\n${line}`;
-  }
-  if (
-    lines.length === 50 &&
-    !includedLines.some((line) => line.startsWith("...daftar dipotong;"))
-  ) {
-    includedLines.push(
-      "Menampilkan maksimal 50 transaksi per pesan; sebutkan rentang tanggal untuk mempersempit.",
-    );
-  }
-  return `${header}\n${includedLines.join("\n")}`;
+  return formatWhatsAppTransactionList(
+    `Transaksi ${label}:`,
+    lines,
+    totalCount,
+  );
 }
 
 async function resolveBudgetReference(
@@ -2142,21 +2144,22 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
       "WhatsApp: Terhubung",
     ].join("\n");
 
-    await sendWhatsAppText(message.from, profileCaption);
-
     if (profile.avatarUrl) {
       try {
         await sendWhatsAppImage(
           message.from,
           profile.avatarUrl,
-          `Foto profil ${profileName}`,
+          profileCaption,
         );
       } catch (error) {
         console.warn("WhatsApp profile avatar could not be sent.", {
           status: error instanceof WhatsAppApiError ? error.status : undefined,
           errorName: error instanceof Error ? error.name : "UnknownError",
         });
+        await sendWhatsAppText(message.from, profileCaption);
       }
+    } else {
+      await sendWhatsAppText(message.from, profileCaption);
     }
 
     await sendWhatsAppInteractiveList(
@@ -2222,6 +2225,19 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
       }
       throw error;
     }
+    return;
+  }
+
+  const transferCommand = parseWhatsAppNaturalLanguageTransfer(messageBody);
+  if (transferCommand) {
+    const reply = await handleLinkedCommand(
+      connection.userId,
+      message.from,
+      message.id,
+      transferCommand,
+      messageBody,
+    );
+    await sendWhatsAppReply(message.from, reply);
     return;
   }
 

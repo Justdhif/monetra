@@ -366,7 +366,7 @@ export async function findWhatsAppTransactionsByAmount(
       ),
     )
     .orderBy(desc(transactions.occurredAt), desc(transactions.id))
-    .limit(6);
+    .limit(10);
 }
 
 export async function getWhatsAppPendingActionBySource(

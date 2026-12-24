@@ -9,9 +9,15 @@ import {
   getCategorySpending,
   getReportTotals,
   getTransactions,
+  getTransactionCount,
 } from "@/infrastructure/database/repositories/finance-repository";
 import { formatMoney } from "@/lib/format-money";
-import { formatWhatsAppAccountData } from "@/lib/whatsapp-agent-format";
+import {
+  formatWhatsAppAccountData,
+  formatWhatsAppTransactionList,
+  selectWhatsAppReadReply,
+  type WhatsAppTransactionListItem,
+} from "@/lib/whatsapp-agent-format";
 import { parseGroqProposedAction } from "@/infrastructure/whatsapp/groq-agent-action";
 import type { WhatsAppCommand } from "@/lib/whatsapp-command";
 
@@ -57,7 +63,7 @@ const tools = [
     function: {
       name: "get_accounts",
       description:
-        "Get the user's active financial accounts and their current balances.",
+        "Get the user's active account balances and up to 10 latest transactions.",
       parameters: {
         type: "object",
         properties: {},
@@ -223,45 +229,38 @@ function formatBudgetReply(
 
 function formatTransactionReply(
   transactions: Array<{
+    reference: string;
     type: string;
     amount: string;
-    currency: string;
     category: string | null;
     account: string;
     destinationAccount: string | null;
     description: string | null;
     occurredAt: string;
   }>,
+  totalCount: number,
+  title = "Transaksi yang cocok:",
 ) {
   if (!transactions.length) {
     return "Tidak ada transaksi yang cocok.";
   }
 
-  return [
-    "Transaksi yang cocok:",
-    ...transactions.map((transaction) => {
-      const direction =
-        transaction.type === "income"
-          ? "Pemasukan"
-          : transaction.type === "expense"
-            ? "Pengeluaran"
-            : transaction.type === "transfer"
-              ? "Transfer"
-              : "Koreksi saldo";
+  const rows: WhatsAppTransactionListItem[] = transactions.map(
+    (transaction) => {
       const accounts = transaction.destinationAccount
         ? `${transaction.account} → ${transaction.destinationAccount}`
         : transaction.account;
-      const detail = [
-        transaction.category,
-        accounts,
-        transaction.description,
-      ]
-        .filter(Boolean)
-        .join(" · ");
-
-      return `• ${transaction.occurredAt.slice(0, 10)} — ${direction} ${transaction.amount} — ${detail}`;
-    }),
-  ].join("\n");
+      return {
+        reference: transaction.reference,
+        date: transaction.occurredAt.slice(0, 10),
+        type: transaction.type,
+        amount: transaction.amount,
+        detail: [transaction.category, accounts].filter(Boolean).join(" · "),
+        description: transaction.description,
+      };
+    },
+  );
+  return formatWhatsAppTransactionList(title, rows, totalCount);
 }
 
 function formatReportReply(
@@ -479,7 +478,11 @@ export async function answerWithGroqAgent(
         let result: unknown;
         try {
           if (toolCall.function.name === "get_accounts") {
-            const accounts = await getAccounts(userId);
+            const [accounts, transactions, totalCount] = await Promise.all([
+              getAccounts(userId),
+              getTransactions(userId, { page: 1, sort: "newest" }),
+              getTransactionCount(userId),
+            ]);
             const activeAccounts = accounts
               .filter((account) => !account.isArchived)
               .map((account) => ({
@@ -489,11 +492,37 @@ export async function answerWithGroqAgent(
                 balance: account.balance,
               }));
             const accountData = formatWhatsAppAccountData(activeAccounts);
+            const formattedTransactions = transactions
+              .slice(0, 10)
+              .map((transaction) => ({
+                reference: transaction.id.slice(0, 8),
+                type: transaction.type,
+                amount: formatMoney(transaction.amount, transaction.currency),
+                category: transaction.categoryName,
+                account: transaction.accountName,
+                destinationAccount: transaction.destinationAccountName,
+                description: transaction.description,
+                occurredAt: transaction.occurredAt.toISOString(),
+              }));
             result = {
               accounts: accountData.accounts,
               totalsByCurrency: accountData.totalsByCurrency,
+              recentTransactions: formattedTransactions,
+              totalTransactionCount: totalCount,
             };
-            currentTurnReplies.push(accountData.reply);
+            currentTurnReplies.push(
+              [
+                accountData.reply,
+                "",
+                totalCount
+                  ? formatTransactionReply(
+                      formattedTransactions,
+                      totalCount,
+                      "Transaksi terbaru:",
+                    )
+                  : "Belum ada transaksi.",
+              ].join("\n"),
+            );
           } else if (toolCall.function.name === "get_budgets") {
             const budgets = await getBudgets(userId);
             const formattedBudgets = budgets.slice(0, 30).map((budget) => ({
@@ -544,18 +573,21 @@ export async function answerWithGroqAgent(
           ) {
             result = { error: "Search text is too long." };
           } else {
-            const transactions = await getTransactions(userId, {
+            const transactionFilters = {
               page: 1,
-              sort: "newest",
+              sort: "newest" as const,
               ...(month ? { start: month.start, end: month.end } : {}),
               ...(query ? { query } : {}),
               ...(type ? { type } : {}),
-            });
-            const formattedTransactions = transactions.slice(0, 20).map((transaction) => ({
+            };
+            const [transactions, totalCount] = await Promise.all([
+              getTransactions(userId, transactionFilters),
+              getTransactionCount(userId, transactionFilters),
+            ]);
+            const formattedTransactions = transactions.slice(0, 10).map((transaction) => ({
               reference: transaction.id.slice(0, 8),
               type: transaction.type,
               amount: formatMoney(transaction.amount, transaction.currency),
-              currency: transaction.currency,
               category: transaction.categoryName,
               account: transaction.accountName,
               destinationAccount: transaction.destinationAccountName,
@@ -564,7 +596,7 @@ export async function answerWithGroqAgent(
             }));
             result = formattedTransactions;
             currentTurnReplies.push(
-              formatTransactionReply(formattedTransactions),
+              formatTransactionReply(formattedTransactions, totalCount),
             );
           }
           } else if (toolCall.function.name === "get_monthly_summary") {
@@ -681,13 +713,14 @@ export async function answerWithGroqAgent(
     }
 
     const text = choice.content?.trim();
+    const reply = selectWhatsAppReadReply(text, dataReplies);
     if (dataReplies.length) {
       return {
         kind: "reply",
-        text: (text || dataReplies.join("\n\n")).slice(0, 3500),
+        text: reply ?? dataReplies.join("\n\n").slice(0, 3500),
       };
     }
-    return text ? { kind: "reply", text: text.slice(0, 3500) } : null;
+    return reply ? { kind: "reply", text: reply } : null;
   }
 
   return null;

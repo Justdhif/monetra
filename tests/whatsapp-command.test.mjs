@@ -11,6 +11,7 @@ import {
   parseWhatsAppActionButtonId,
   parseWhatsAppActionCommand,
   parseWhatsAppInboundMessage,
+  parseWhatsAppNaturalLanguageTransfer,
   parseWhatsAppProfileMenuReply,
   parseWhatsAppTransactionListScope,
 } from "../src/lib/whatsapp-command.ts";
@@ -121,6 +122,38 @@ test("recognizes profile requests and maps only known profile menu selections", 
     kind: "accounts",
   });
   assert.equal(parseWhatsAppProfileMenuReply("profile:other-user"), null);
+});
+
+test("parses clear natural-language transfer requests without relying on the agent", () => {
+  assert.deepEqual(
+    parseWhatsAppNaturalLanguageTransfer(
+      "tolong transfer 110 ribu dari dana ke cash",
+    ),
+    {
+      kind: "draft",
+      type: "transfer",
+      amount: "110000",
+      accountName: "dana",
+      destinationAccountName: "cash",
+    },
+  );
+  assert.deepEqual(
+    parseWhatsAppNaturalLanguageTransfer(
+      "pindahkan Rp 1.250.000 dari rekening utama ke tabungan",
+    ),
+    {
+      kind: "draft",
+      type: "transfer",
+      amount: "1250000",
+      accountName: "rekening utama",
+      destinationAccountName: "tabungan",
+    },
+  );
+  assert.equal(parseWhatsAppNaturalLanguageTransfer("berapa saldo transfer"), null);
+  assert.equal(
+    parseWhatsAppNaturalLanguageTransfer("transfer 100 ribu ke cash"),
+    null,
+  );
 });
 
 test("builds transaction date boundaries in the user's timezone", () => {

@@ -7,6 +7,18 @@ type AccountBalance = {
   balance: string;
 };
 
+export type WhatsAppTransactionListItem = {
+  reference: string;
+  date: string;
+  type: string;
+  amount: string;
+  detail: string;
+  description?: string | null;
+  attachmentLabel?: string;
+};
+
+const TRANSACTION_LIST_LIMIT = 10;
+
 function addMoney(left: string, right: string) {
   const toScaled = (value: string) => {
     const negative = value.startsWith("-");
@@ -25,6 +37,42 @@ function addMoney(left: string, right: string) {
     .padStart(4, "0")
     .replace(/0+$/, "");
   return `${negative ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`;
+}
+
+function getTransactionTypeLabel(type: string) {
+  switch (type) {
+    case "income":
+      return "Pemasukan";
+    case "expense":
+      return "Pengeluaran";
+    case "transfer":
+      return "Transfer";
+    case "adjustment":
+      return "Koreksi saldo";
+    default:
+      return "Transaksi";
+  }
+}
+
+export function formatWhatsAppTransactionList(
+  title: string,
+  transactions: WhatsAppTransactionListItem[],
+  totalCount: number,
+) {
+  const displayedTransactions = transactions.slice(0, TRANSACTION_LIST_LIMIT);
+  const lines = displayedTransactions.map((transaction) => {
+    const description =
+      transaction.description && transaction.description.length > 80
+        ? `${transaction.description.slice(0, 77)}...`
+        : transaction.description;
+    return `#${transaction.reference.toUpperCase()} ${transaction.date} · ${getTransactionTypeLabel(transaction.type)} ${transaction.amount} · ${transaction.detail}${description ? ` · ${description}` : ""}${transaction.attachmentLabel ? ` · ${transaction.attachmentLabel}` : ""}`;
+  });
+  const remainingCount = Math.max(0, totalCount - displayedTransactions.length);
+  if (remainingCount) {
+    lines.push(`...dan ${remainingCount} transaksi lainnya.`);
+  }
+
+  return [title, ...lines].join("\n");
 }
 
 export function formatWhatsAppAccountData(accounts: AccountBalance[]) {
@@ -64,4 +112,14 @@ export function formatWhatsAppAccountData(accounts: AccountBalance[]) {
     totalsByCurrency,
     reply,
   };
+}
+
+export function selectWhatsAppReadReply(
+  modelText: string | undefined,
+  toolSummaries: string[],
+) {
+  return (toolSummaries.length ? toolSummaries.join("\n\n") : modelText)?.slice(
+    0,
+    3500,
+  ) ?? null;
 }
