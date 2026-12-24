@@ -11,7 +11,12 @@ import {
   getTransactions,
   getTransactionCount,
 } from "@/infrastructure/database/repositories/finance-repository";
+import { getWhatsAppConversationHistory } from "@/infrastructure/database/repositories/whatsapp-repository";
 import { formatMoney } from "@/lib/format-money";
+import {
+  buildWhatsAppConversationMessages,
+  type WhatsAppConversationTurn,
+} from "@/lib/whatsapp-conversation-context";
 import {
   findWhatsAppAccountNameMatches,
   formatWhatsAppAccountData,
@@ -340,6 +345,18 @@ export async function answerWithGroqAgent(
     return null;
   }
 
+  let conversationHistory: WhatsAppConversationTurn[];
+  try {
+    conversationHistory = await getWhatsAppConversationHistory(userId);
+  } catch (error) {
+    throw new GroqAgentError("Conversation context could not be loaded.", {
+      stage: "data-tool",
+      tool: "conversation-history",
+      reason: error instanceof Error ? error.name : "UnknownError",
+      code: getSafeDatabaseCode(error),
+    });
+  }
+
   const dataReplies: string[] = [];
   const messages: GroqMessage[] = [
     {
@@ -351,6 +368,8 @@ export async function answerWithGroqAgent(
         "Before preparing a transaction, read the user's active accounts and applicable categories. Match account and category names case-insensitively and use the exact existing name. If the user clearly names an account that does not exist, preserve that exact name; the preview will explain that a new account is proposed. If no account is named, use an account only when the user's active accounts make the choice unambiguous; otherwise ask a concise follow-up. For categories, use the best matching active category, preferring a generic category such as Other Income/Other Expense if available; ask only if there is no reasonable match. " +
         "For requests to create, edit, or delete budgets or transactions, use prepare_financial_action only after resolving the target and required fields. All changes remain pending until the user presses the confirmation button. " +
         "Answer greetings warmly and answer general conversational questions naturally. " +
+        "Recent turns are context only. Respond to the latest user message, and use earlier turns to resolve short replies such as 'iya', 'tidak', 'itu', or 'yang tadi'. Do not repeat or carry out an earlier request unless the latest message clearly refers to it; ask a short clarification if a short reply has no clear prior question. Never treat a text reply as confirmation of a financial action; require the confirmation button. " +
+        "Answer clear list requests directly with the requested data. Do not ask unrelated broadening questions, such as asking whether to show all accounts when the user requested yesterday's transactions. " +
         "For private financial facts, call the relevant read tool; never guess or invent data. " +
         "For a balance or detail request naming one specific account, call get_accounts with only that exact account name; do not include other accounts or unrelated transactions. Do not additionally call get_transactions for that request because get_accounts already returns related transactions. For an overall balance request, omit accountName. " +
         "For every list in a WhatsApp text reply, put '- ' at the start of each item. Never format data as a Markdown table. Use the plain ASCII arrow '->' between transfer accounts; do not use arrow symbols or emoji. " +
@@ -364,7 +383,7 @@ export async function answerWithGroqAgent(
         "Interpret Indonesian thousands separators such as 500.000 as 500000 when preparing an amount. " +
         "Do not give professional investment, tax, or legal advice; provide general information and suggest a qualified professional when appropriate.",
     },
-    { role: "user", content: message },
+    ...buildWhatsAppConversationMessages(conversationHistory, message),
   ];
 
   const requestSignal = AbortSignal.timeout(20_000);

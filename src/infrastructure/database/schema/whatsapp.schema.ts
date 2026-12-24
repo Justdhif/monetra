@@ -122,6 +122,31 @@ export const whatsappConnections = pgTable(
   (table) => [unique("whatsapp_connections_wa_id_unique").on(table.waId)],
 );
 
+export const whatsappConversationTurns = pgTable(
+  "whatsapp_conversation_turns",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => whatsappConnections.userId, { onDelete: "cascade" }),
+    sourceMessageId: text("source_message_id").notNull(),
+    userMessage: text("user_message").notNull(),
+    assistantMessage: text("assistant_message").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("whatsapp_conversation_source_message_unique").on(
+      table.sourceMessageId,
+    ),
+    index("whatsapp_conversation_user_created_at_idx").on(
+      table.userId,
+      table.createdAt,
+    ),
+  ],
+);
+
 export const whatsappLinkCodes = pgTable(
   "whatsapp_link_codes",
   {

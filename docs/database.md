@@ -14,7 +14,7 @@ Schema TypeScript didefinisikan di `src/infrastructure/database/schema/`:
 | `transaction.schema.ts` | Pemasukan, pengeluaran, transfer, dan koreksi |
 | `transaction_attachment.schema.ts` | Lampiran transaksi privat |
 | `budget.schema.ts` | Anggaran dan periode |
-| `whatsapp.schema.ts` | Linking, pending action, idempotency, dan draft media WhatsApp sementara |
+| `whatsapp.schema.ts` | Linking, pending action, idempotency, konteks percakapan singkat, dan draft media WhatsApp sementara |
 
 Schema utama diekspor dari `src/infrastructure/database/schema/index.ts`.
 

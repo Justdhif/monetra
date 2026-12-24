@@ -11,6 +11,7 @@ import {
 } from "@/infrastructure/database/schema/transaction_attachment.schema";
 import { transactions } from "@/infrastructure/database/schema/transaction.schema";
 import {
+  whatsappConversationTurns,
   whatsappConnections,
   whatsappAttachmentDrafts,
   whatsappLinkCodes,
@@ -28,6 +29,8 @@ import { hashWhatsAppToken } from "@/lib/whatsapp-security";
 const LINK_CODE_TTL_MS = 10 * 60 * 1000;
 const CONFIRMATION_CODE_TTL_MS = 15 * 60 * 1000;
 const ATTACHMENT_DRAFT_TTL_MS = 10 * 60 * 1000;
+const WHATSAPP_CONVERSATION_TTL_MS = 24 * 60 * 60 * 1000;
+const WHATSAPP_CONVERSATION_TURN_LIMIT = 10;
 
 export type WhatsAppTransactionDraft = TransactionInput & {
   type: "income" | "expense";
@@ -156,6 +159,81 @@ export async function getWhatsAppConnectionBySender(waId: string) {
     .limit(1);
 
   return connection ?? null;
+}
+
+export async function getWhatsAppConversationHistory(userId: string) {
+  const cutoff = new Date(Date.now() - WHATSAPP_CONVERSATION_TTL_MS);
+  await db
+    .delete(whatsappConversationTurns)
+    .where(
+      and(
+        eq(whatsappConversationTurns.userId, userId),
+        lt(whatsappConversationTurns.createdAt, cutoff),
+      ),
+    );
+
+  const turns = await db
+    .select({
+      userMessage: whatsappConversationTurns.userMessage,
+      assistantMessage: whatsappConversationTurns.assistantMessage,
+    })
+    .from(whatsappConversationTurns)
+    .where(
+      and(
+        eq(whatsappConversationTurns.userId, userId),
+        gt(whatsappConversationTurns.createdAt, cutoff),
+      ),
+    )
+    .orderBy(
+      desc(whatsappConversationTurns.createdAt),
+      desc(whatsappConversationTurns.id),
+    )
+    .limit(WHATSAPP_CONVERSATION_TURN_LIMIT);
+
+  return turns.reverse();
+}
+
+export async function saveWhatsAppConversationTurn(
+  userId: string,
+  sourceMessageId: string,
+  userMessage: string,
+  assistantMessage: string,
+) {
+  const cutoff = new Date(Date.now() - WHATSAPP_CONVERSATION_TTL_MS);
+  await db
+    .insert(whatsappConversationTurns)
+    .values({
+      userId,
+      sourceMessageId,
+      userMessage,
+      assistantMessage,
+    })
+    .onConflictDoNothing({
+      target: whatsappConversationTurns.sourceMessageId,
+    });
+
+  await db.execute(sql`
+    DELETE FROM whatsapp_conversation_turns
+    WHERE user_id = ${userId}
+      AND (
+        created_at < ${cutoff}
+        OR id NOT IN (
+          SELECT id
+          FROM whatsapp_conversation_turns
+          WHERE user_id = ${userId}
+            AND created_at >= ${cutoff}
+          ORDER BY created_at DESC, id DESC
+          LIMIT ${WHATSAPP_CONVERSATION_TURN_LIMIT}
+        )
+      )
+  `);
+}
+
+export async function cleanupExpiredWhatsAppConversationTurns() {
+  const cutoff = new Date(Date.now() - WHATSAPP_CONVERSATION_TTL_MS);
+  await db
+    .delete(whatsappConversationTurns)
+    .where(lt(whatsappConversationTurns.createdAt, cutoff));
 }
 
 export async function cleanupExpiredWhatsAppAttachmentDrafts() {

@@ -20,6 +20,7 @@ import {
 import {
   cancelWhatsAppPendingTransaction,
   cancelWhatsAppPendingAction,
+  cleanupExpiredWhatsAppConversationTurns,
   cleanupExpiredWhatsAppAttachmentDrafts,
   confirmWhatsAppPendingAction,
   confirmWhatsAppPendingTransaction,
@@ -35,6 +36,7 @@ import {
   getWhatsAppTransactionOptions,
   getWhatsAppUserProfile,
   linkWhatsAppConnection,
+  saveWhatsAppConversationTurn,
   saveWhatsAppAttachmentDraft,
 } from "@/infrastructure/database/repositories/whatsapp-repository";
 import {
@@ -121,6 +123,12 @@ type WhatsAppReply =
       confirmationCode?: string;
       reactionOnSuccess?: boolean;
     };
+
+type WhatsAppConversationTurnContext = {
+  userId: string;
+  sourceMessageId: string;
+  userMessage: string;
+};
 
 const AI_UNAVAILABLE_MESSAGE =
   "Asisten AI belum dikonfigurasi. Admin perlu mengatur GROQ_API_KEY agar saya dapat memahami pesan bebas.";
@@ -1826,13 +1834,26 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
     return;
   }
 
+  const conversationUserMessage =
+    body?.trim() ||
+    message.interactive?.button_reply?.title ||
+    message.interactive?.list_reply?.title;
+  const conversationTurn = conversationUserMessage
+    ? {
+        userId: connection.userId,
+        sourceMessageId: message.id,
+        userMessage: conversationUserMessage,
+      }
+    : undefined;
+
   const buttonReplyId = message.interactive?.button_reply?.id;
   if (message.type === "interactive" && buttonReplyId) {
     const buttonAction = parseWhatsAppActionButtonId(buttonReplyId);
     if (!buttonAction) {
-      await sendWhatsAppText(
+      await sendWhatsAppConversationText(
         message.from,
         "Pilihan ini tidak valid atau sudah kedaluwarsa. Kirim permintaan baru.",
+        conversationTurn,
       );
       return;
     }
@@ -1846,9 +1867,10 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
         { kind: "cancel", code },
         "",
       );
-      await sendWhatsAppText(
+      await sendWhatsAppConversationText(
         message.from,
         typeof reply === "string" ? reply : reply.text,
+        conversationTurn,
       );
       return;
     }
@@ -1884,9 +1906,10 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
         });
       }
     }
-    await sendWhatsAppText(
+    await sendWhatsAppConversationText(
       message.from,
       typeof reply === "string" ? reply : reply.text,
+      conversationTurn,
     );
     return;
   }
@@ -1895,9 +1918,10 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
   if (message.type === "interactive" && listReplyId) {
     const menuCommand = parseWhatsAppProfileMenuReply(listReplyId);
     if (!menuCommand) {
-      await sendWhatsAppText(
+      await sendWhatsAppConversationText(
         message.from,
         "Pilihan menu tidak valid. Kirim “profil akun saya” untuk membuka menu lagi.",
+        conversationTurn,
       );
       return;
     }
@@ -1909,7 +1933,7 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
       menuCommand,
       "",
     );
-    await sendWhatsAppReply(message.from, reply);
+    await sendWhatsAppReply(message.from, reply, conversationTurn);
     return;
   }
 
@@ -2010,11 +2034,11 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
             });
           }
         }
-        await sendWhatsAppReply(message.from, result.reply);
+        await sendWhatsAppReply(message.from, result.reply, conversationTurn);
         return;
       }
     }
-    await sendWhatsAppReply(message.from, reply);
+    await sendWhatsAppReply(message.from, reply, conversationTurn);
     return;
   }
 
@@ -2055,7 +2079,7 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
         attachmentDraft,
         messageBody,
       );
-      await sendWhatsAppReply(message.from, reply);
+      await sendWhatsAppReply(message.from, reply, conversationTurn);
       return;
     }
 
@@ -2063,9 +2087,10 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
       !attachmentDraft.mimeType.startsWith("image/") &&
       isWhatsAppAttachmentRequest(messageBody)
     ) {
-      await sendWhatsAppText(
+      await sendWhatsAppConversationText(
         message.from,
         "Audio tidak dapat ditambahkan sebagai lampiran transaksi. Balas audio dengan permintaan transkripsi untuk membuat preview transaksi.",
+        conversationTurn,
       );
       return;
     }
@@ -2095,7 +2120,7 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
         });
       }
     }
-    await sendWhatsAppReply(message.from, result.reply);
+    await sendWhatsAppReply(message.from, result.reply, conversationTurn);
     return;
   }
 
@@ -2116,14 +2141,16 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
       message.from,
       previousReply ??
       "File ini sudah kedaluwarsa atau tidak tersedia. Kirim ulang foto/audio lalu balas dengan detail transaksi.",
+      conversationTurn,
     );
     return;
   }
 
   if (isWhatsAppAttachmentRequest(messageBody)) {
-    await sendWhatsAppText(
+    await sendWhatsAppConversationText(
       message.from,
       `Untuk menambahkan foto, kirim fotonya lalu balas foto tersebut. ${WHATSAPP_ATTACHMENT_GUIDANCE}`,
+      conversationTurn,
     );
     return;
   }
@@ -2185,6 +2212,10 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
         },
       ],
     );
+    await persistWhatsAppConversationTurn(
+      conversationTurn,
+      `${profileCaption}\nPilih data akun yang ingin kamu lihat.`,
+    );
     return;
   }
 
@@ -2193,7 +2224,7 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
   if (transactionListScope) {
     try {
       if (transactionListScope === "all") {
-        await sendWhatsAppText(
+        await sendWhatsAppConversationText(
           message.from,
           await handleTransactionList(
             connection.userId,
@@ -2201,6 +2232,7 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
             undefined,
             "seluruh akun",
           ),
+          conversationTurn,
         );
         return;
       }
@@ -2211,15 +2243,17 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
         timezone,
         localDate(timezone),
       );
-      await sendWhatsAppText(
+      await sendWhatsAppConversationText(
         message.from,
         await handleTransactionList(connection.userId, undefined, range),
+        conversationTurn,
       );
     } catch (error) {
       if (error instanceof RangeError) {
-        await sendWhatsAppText(
+        await sendWhatsAppConversationText(
           message.from,
           "Zona waktu profil tidak valid. Perbarui zona waktu di halaman Profile Monetra.",
+          conversationTurn,
         );
         return;
       }
@@ -2237,7 +2271,7 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
       transferCommand,
       messageBody,
     );
-    await sendWhatsAppReply(message.from, reply);
+    await sendWhatsAppReply(message.from, reply, conversationTurn);
     return;
   }
 
@@ -2253,15 +2287,20 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
             errorName: error instanceof Error ? error.name : "UnknownError",
           };
     console.error("Groq WhatsApp agent failed.", diagnostic);
-    await sendWhatsAppText(
+    await sendWhatsAppConversationText(
       message.from,
       "Asisten AI sementara tidak tersedia. Coba lagi nanti atau hubungi admin Monetra.",
+      conversationTurn,
     );
     return;
   }
 
   if (!agentResult) {
-    await sendWhatsAppText(message.from, AI_UNAVAILABLE_MESSAGE);
+    await sendWhatsAppConversationText(
+      message.from,
+      AI_UNAVAILABLE_MESSAGE,
+      conversationTurn,
+    );
     return;
   }
 
@@ -2284,10 +2323,45 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
   } else {
     reply = agentResult.text;
   }
-  await sendWhatsAppReply(message.from, reply);
+  await sendWhatsAppReply(message.from, reply, conversationTurn);
 }
 
-async function sendWhatsAppReply(waId: string, reply: WhatsAppReply) {
+async function persistWhatsAppConversationTurn(
+  context: WhatsAppConversationTurnContext | undefined,
+  assistantMessage: string,
+) {
+  if (!context || !assistantMessage.trim()) return;
+
+  try {
+    await saveWhatsAppConversationTurn(
+      context.userId,
+      context.sourceMessageId,
+      context.userMessage,
+      assistantMessage,
+    );
+  } catch (error) {
+    console.error("WhatsApp conversation context could not be saved.", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+  }
+}
+
+async function sendWhatsAppConversationText(
+  waId: string,
+  text: string,
+  context?: WhatsAppConversationTurnContext,
+) {
+  await sendWhatsAppText(waId, text);
+  await persistWhatsAppConversationTurn(context, text);
+}
+
+async function sendWhatsAppReply(
+  waId: string,
+  reply: WhatsAppReply,
+  context?: WhatsAppConversationTurnContext,
+) {
+  const assistantMessage =
+    typeof reply === "string" ? reply : reply.text;
   if (typeof reply !== "string" && reply.confirmationCode) {
     if (reply.text.length > 1024) {
       await sendWhatsAppText(waId, reply.text);
@@ -2305,24 +2379,22 @@ async function sendWhatsAppReply(waId: string, reply: WhatsAppReply) {
           },
         ],
       );
-      return;
+    } else {
+      await sendWhatsAppInteractiveButtons(waId, reply.text, [
+        {
+          id: `confirm:${reply.confirmationCode}`,
+          title: "Konfirmasi",
+        },
+        {
+          id: `reject:${reply.confirmationCode}`,
+          title: "Tolak",
+        },
+      ]);
     }
-    await sendWhatsAppInteractiveButtons(waId, reply.text, [
-      {
-        id: `confirm:${reply.confirmationCode}`,
-        title: "Konfirmasi",
-      },
-      {
-        id: `reject:${reply.confirmationCode}`,
-        title: "Tolak",
-      },
-    ]);
-    return;
+  } else {
+    await sendWhatsAppText(waId, assistantMessage);
   }
-  await sendWhatsAppText(
-    waId,
-    typeof reply === "string" ? reply : reply.text,
-  );
+  await persistWhatsAppConversationTurn(context, assistantMessage);
 }
 
 export async function handleWhatsAppWebhook(
@@ -2346,6 +2418,7 @@ export async function handleWhatsAppWebhook(
       for (const message of change.value.messages ?? []) {
         if (!attachmentDraftsCleaned) {
           await cleanupExpiredWhatsAppAttachmentDrafts();
+          await cleanupExpiredWhatsAppConversationTurns();
           attachmentDraftsCleaned = true;
         }
         await handleMessage(message);

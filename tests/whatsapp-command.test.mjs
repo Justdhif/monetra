@@ -91,6 +91,10 @@ test("keeps WhatsApp transaction list reads within the explicitly requested peri
     "yesterday",
   );
   assert.equal(
+    parseWhatsAppTransactionListScope("berikan list transaksi kemarin"),
+    "yesterday",
+  );
+  assert.equal(
     parseWhatsAppTransactionListScope("transaksi bulan ini"),
     "this-month",
   );

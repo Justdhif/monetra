@@ -75,7 +75,7 @@ export function parseWhatsAppTransactionListScope(
   }
 
   const hasListIntent =
-    /\b(?:lihat|melihat|tampilkan|tunjukkan|cek|daftar|riwayat|history|show)\b/i.test(
+    /\b(?:lihat|melihat|tampilkan|tunjukkan|cek|daftar|list|riwayat|history|show|berikan)\b/i.test(
       input,
     );
   const asksForAll =
