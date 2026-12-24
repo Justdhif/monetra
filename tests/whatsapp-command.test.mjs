@@ -5,11 +5,13 @@ import {
   isWhatsAppAttachmentRequest,
   isWhatsAppMediaTranscriptionRequest,
   isWhatsAppPhotoAttachmentRequest,
+  isWhatsAppProfileRequest,
   parseWhatsAppAttachmentIntent,
   parseWhatsAppAttachmentReplacementCommand,
   parseWhatsAppActionButtonId,
   parseWhatsAppActionCommand,
   parseWhatsAppInboundMessage,
+  parseWhatsAppProfileMenuReply,
   parseWhatsAppTransactionListScope,
 } from "../src/lib/whatsapp-command.ts";
 import {
@@ -103,6 +105,22 @@ test("keeps WhatsApp transaction list reads within the explicitly requested peri
     parseWhatsAppTransactionListScope("lihat saldo akun saya"),
     null,
   );
+});
+
+test("recognizes profile requests and maps only known profile menu selections", () => {
+  assert.equal(isWhatsAppProfileRequest("profile akun saya"), true);
+  assert.equal(isWhatsAppProfileRequest("tolong tampilkan profil"), true);
+  assert.equal(isWhatsAppProfileRequest("lihat semua transaksi"), false);
+  assert.deepEqual(parseWhatsAppProfileMenuReply("profile:transactions"), {
+    kind: "transaction-list",
+  });
+  assert.deepEqual(parseWhatsAppProfileMenuReply("profile:budgets"), {
+    kind: "budget-list",
+  });
+  assert.deepEqual(parseWhatsAppProfileMenuReply("profile:accounts"), {
+    kind: "accounts",
+  });
+  assert.equal(parseWhatsAppProfileMenuReply("profile:other-user"), null);
 });
 
 test("builds transaction date boundaries in the user's timezone", () => {
@@ -344,6 +362,42 @@ test("accepts WhatsApp audio webhook payloads for voice notes", () => {
     ],
   });
   assert.equal(parsed.success, true);
+});
+
+test("accepts WhatsApp interactive list selections", () => {
+  assert.equal(
+    whatsappWebhookSchema.safeParse({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          changes: [
+            {
+              field: "messages",
+              value: {
+                metadata: { phone_number_id: "123" },
+                messages: [
+                  {
+                    id: "wamid.list",
+                    from: "628123456789",
+                    type: "interactive",
+                    interactive: {
+                      type: "list_reply",
+                      list_reply: {
+                        id: "profile:accounts",
+                        title: "Semua akun",
+                        description: "Lihat daftar akun aktif",
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    }).success,
+    true,
+  );
 });
 
 test("parses all supported internal transaction proposals", () => {

@@ -44,6 +44,23 @@ export type WhatsAppCommand =
   | ({ kind: "draft" } & WhatsAppTransactionCommand)
   | { kind: "unknown" };
 
+export function isWhatsAppProfileRequest(input: string) {
+  return /\b(?:profile|profil)\b/i.test(input);
+}
+
+export function parseWhatsAppProfileMenuReply(value: string): WhatsAppCommand | null {
+  switch (value) {
+    case "profile:transactions":
+      return { kind: "transaction-list" };
+    case "profile:budgets":
+      return { kind: "budget-list" };
+    case "profile:accounts":
+      return { kind: "accounts" };
+    default:
+      return null;
+  }
+}
+
 export type WhatsAppTransactionListScope =
   | "today"
   | "yesterday"

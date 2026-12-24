@@ -32,6 +32,7 @@ import {
   getWhatsAppPendingActionByCode,
   getWhatsAppProfileTimezone,
   getWhatsAppTransactionOptions,
+  getWhatsAppUserProfile,
   linkWhatsAppConnection,
   saveWhatsAppAttachmentDraft,
 } from "@/infrastructure/database/repositories/whatsapp-repository";
@@ -39,6 +40,8 @@ import {
   downloadWhatsAppAudio,
   downloadWhatsAppImage,
   sendWhatsAppInteractiveButtons,
+  sendWhatsAppInteractiveList,
+  sendWhatsAppImage,
   sendWhatsAppReaction,
   sendWhatsAppText,
   sendWhatsAppTypingIndicator,
@@ -68,7 +71,9 @@ import {
   parseWhatsAppActionButtonId,
   parseWhatsAppAttachmentReplacementCommand,
   parseWhatsAppInboundMessage,
+  isWhatsAppProfileRequest,
   isWhatsAppMediaTranscriptionRequest,
+  parseWhatsAppProfileMenuReply,
   parseWhatsAppTransactionListScope,
   type WhatsAppBudgetCommand,
   type WhatsAppCommand,
@@ -1884,6 +1889,28 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
     return;
   }
 
+  const listReplyId = message.interactive?.list_reply?.id;
+  if (message.type === "interactive" && listReplyId) {
+    const menuCommand = parseWhatsAppProfileMenuReply(listReplyId);
+    if (!menuCommand) {
+      await sendWhatsAppText(
+        message.from,
+        "Pilihan menu tidak valid. Kirim “profil akun saya” untuk membuka menu lagi.",
+      );
+      return;
+    }
+
+    const reply = await handleLinkedCommand(
+      connection.userId,
+      message.from,
+      message.id,
+      menuCommand,
+      "",
+    );
+    await sendWhatsAppReply(message.from, reply);
+    return;
+  }
+
   const imageMedia = message.type === "image" ? message.image : undefined;
   const audioMedia = message.type === "audio" ? message.audio : undefined;
   const media = imageMedia ?? audioMedia;
@@ -2095,6 +2122,66 @@ async function handleMessage(message: WhatsAppWebhookMessage) {
     await sendWhatsAppText(
       message.from,
       `Untuk menambahkan foto, kirim fotonya lalu balas foto tersebut. ${WHATSAPP_ATTACHMENT_GUIDANCE}`,
+    );
+    return;
+  }
+
+  if (isWhatsAppProfileRequest(messageBody)) {
+    const profile = await getWhatsAppUserProfile(connection.userId);
+    if (!profile) {
+      throw new Error("Linked WhatsApp user profile was not found.");
+    }
+
+    const profileName =
+      profile.displayName?.trim() || profile.authName.trim() || "Pengguna Monetra";
+    const profileCaption = [
+      "Profil Monetra",
+      `Nama: ${profileName}`,
+      `Mata uang utama: ${profile.defaultCurrency ?? "IDR"}`,
+      `Zona waktu: ${profile.timezone ?? "Asia/Jakarta"}`,
+      "WhatsApp: Terhubung",
+    ].join("\n");
+
+    if (profile.avatarUrl) {
+      try {
+        await sendWhatsAppImage(
+          message.from,
+          profile.avatarUrl,
+          profileCaption,
+        );
+      } catch (error) {
+        console.warn("WhatsApp profile avatar could not be sent.", {
+          status: error instanceof WhatsAppApiError ? error.status : undefined,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
+        await sendWhatsAppText(message.from, profileCaption);
+      }
+    } else {
+      await sendWhatsAppText(message.from, profileCaption);
+    }
+
+    await sendWhatsAppInteractiveList(
+      message.from,
+      "Pilih data akun yang ingin kamu lihat.",
+      "Pilih data",
+      "Data Monetra",
+      [
+        {
+          id: "profile:transactions",
+          title: "Semua transaksi",
+          description: "Lihat riwayat transaksimu",
+        },
+        {
+          id: "profile:budgets",
+          title: "Semua budget",
+          description: "Lihat budget dan progresnya",
+        },
+        {
+          id: "profile:accounts",
+          title: "Semua akun",
+          description: "Lihat daftar akun aktif",
+        },
+      ],
     );
     return;
   }

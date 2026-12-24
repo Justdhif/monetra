@@ -14,6 +14,7 @@ After linking, send requests in natural language. Examples:
 
 ```text
 Berapa saldo akun saya?
+Profile akun saya
 tadi gw baru aja dapet uang cash senilai 60 ribu
 Catat pengeluaran 25 ribu untuk makan siang dari cash
 Transfer 100 ribu dari bank ke cash
@@ -30,6 +31,8 @@ Read requests keep the scope the user asked for. For example, `lihat semua trans
 If a clearly named account does not exist, the preview identifies the proposed account and its defaults before anything is written: account type is inferred from the message (otherwise `other`), currency is inferred if specified (otherwise `IDR`), and opening balance is `0`. The account and transaction are created atomically only after the user chooses **Konfirmasi**.
 
 Every transaction or budget mutation shows a preview with **Konfirmasi** and **Tolak** buttons and expires after 15 minutes. On confirmation, Monetra sends a processing status before applying the mutation, then replies with the result. Transactions default to the date in the user's Monetra time zone. Reports summarize income, expenses, cash flow, category leaders, recent weekly trends, and active budgets for the requested period. Linking codes expire after 10 minutes and are single-use. Unlink a sender from the Profile page.
+
+To see your Monetra profile, send `profil akun saya` or `profile akun saya`. The bot replies with the linked profile avatar when one is available, plus your display name, default currency, and time zone. It then opens a WhatsApp list menu for all transactions, budgets, or active accounts. Menu selections use the same user-scoped reads as natural-language requests. If the authentication profile has no avatar or WhatsApp cannot fetch it, the bot sends the profile details as text and still displays the menu.
 
 To add a transaction image, send a JPEG, PNG, or WebP photo and reply to that photo with a description such as `tambahkan ke transaksi pemasukan 60 ribu`. Monetra temporarily keeps the WhatsApp media reference for 10 minutes, then matches the exact transaction type, amount, and currency against the linked user's transactions. If exactly one transaction matches, Monetra previews the addition; if several match, it asks for a transaction reference instead of guessing. After confirmation, Monetra saves the image privately and inserts its metadata atomically with the confirmation status; failed attempts clean up the uploaded object. Each transaction can have at most three attachments. Images are limited to 5 MB.
 

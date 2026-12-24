@@ -16,6 +16,12 @@ type WhatsAppReplyButton = {
   title: string;
 };
 
+type WhatsAppListRow = {
+  id: string;
+  title: string;
+  description?: string;
+};
+
 export class WhatsAppApiError extends Error {
   constructor(readonly status: number) {
     super("The WhatsApp Cloud API request failed.");
@@ -222,6 +228,32 @@ export async function sendWhatsAppText(waId: string, body: string) {
   });
 }
 
+export async function sendWhatsAppImage(
+  waId: string,
+  link: string,
+  caption: string,
+) {
+  const imageUrl = new URL(link);
+  if (
+    imageUrl.protocol !== "https:" ||
+    imageUrl.username !== "" ||
+    imageUrl.password !== "" ||
+    imageUrl.hostname === "localhost" ||
+    imageUrl.hostname.endsWith(".localhost") ||
+    imageUrl.hostname.endsWith(".local")
+  ) {
+    throw new Error("WhatsApp profile avatar must use a public HTTPS URL.");
+  }
+  if (caption.length > 1024) {
+    throw new Error("WhatsApp image caption exceeds 1024 characters.");
+  }
+
+  return sendWhatsAppMessage(waId, {
+    type: "image",
+    image: { link: imageUrl.toString(), caption },
+  });
+}
+
 export async function sendWhatsAppInteractiveButtons(
   waId: string,
   body: string,
@@ -241,6 +273,44 @@ export async function sendWhatsAppInteractiveButtons(
           type: "reply",
           reply: { id: button.id, title: button.title },
         })),
+      },
+    },
+  });
+}
+
+export async function sendWhatsAppInteractiveList(
+  waId: string,
+  body: string,
+  button: string,
+  sectionTitle: string,
+  rows: WhatsAppListRow[],
+) {
+  if (
+    body.length > 1024 ||
+    button.length > 20 ||
+    sectionTitle.length > 24 ||
+    rows.length < 1 ||
+    rows.length > 10 ||
+    rows.some(
+      (row) =>
+        !row.id ||
+        row.id.length > 200 ||
+        !row.title ||
+        row.title.length > 24 ||
+        (row.description?.length ?? 0) > 72,
+    )
+  ) {
+    throw new Error("WhatsApp interactive list content is invalid.");
+  }
+
+  return sendWhatsAppMessage(waId, {
+    type: "interactive",
+    interactive: {
+      type: "list",
+      body: { text: body },
+      action: {
+        button,
+        sections: [{ title: sectionTitle, rows }],
       },
     },
   });

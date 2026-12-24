@@ -35,6 +35,31 @@ export type WhatsAppTransactionDraft = TransactionInput & {
   accountCurrency: string;
 };
 
+export type WhatsAppUserProfile = {
+  authName: string;
+  avatarUrl: string | null;
+  displayName: string | null;
+  defaultCurrency: string | null;
+  timezone: string | null;
+};
+
+export async function getWhatsAppUserProfile(userId: string) {
+  const result = await db.execute<WhatsAppUserProfile>(sql`
+    SELECT
+      "user".name AS "authName",
+      "user".image AS "avatarUrl",
+      user_profiles.display_name AS "displayName",
+      user_profiles.default_currency AS "defaultCurrency",
+      user_profiles.timezone AS "timezone"
+    FROM "user"
+    LEFT JOIN user_profiles ON user_profiles.user_id = "user".id
+    WHERE "user".id = ${userId}
+    LIMIT 1
+  `);
+
+  return result.rows[0] ?? null;
+}
+
 export async function getWhatsAppConnection(userId: string) {
   const [connection] = await db
     .select({

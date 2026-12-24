@@ -34,6 +34,13 @@ const whatsappMessageSchema = z.object({
           title: z.string().min(1).max(20),
         })
         .optional(),
+      list_reply: z
+        .object({
+          id: z.string().min(1).max(256),
+          title: z.string().min(1).max(24),
+          description: z.string().max(72).optional(),
+        })
+        .optional(),
     })
     .optional(),
 });
