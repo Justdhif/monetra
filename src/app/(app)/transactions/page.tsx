@@ -5,6 +5,7 @@ import { TransactionsView } from "@/components/views/transactions/transactions-v
 import { requireCurrentUser } from "@/infrastructure/auth/require-current-user";
 import {
   getAccounts,
+  getBudgets,
   getAttachmentsForTransactions,
   getCategories,
   getTransactionCount,
@@ -90,9 +91,10 @@ export default async function TransactionsPage({
     accountId,
     categoryId,
   };
-  const [accounts, categories, transactions, total] = await Promise.all([
+  const [accounts, categories, budgets, transactions, total] = await Promise.all([
     getAccounts(user.id),
     getCategories(user.id),
+    getBudgets(user.id),
     getTransactions(user.id, { ...filters, page, sort }),
     getTransactionCount(user.id, filters),
   ]);
@@ -110,6 +112,7 @@ export default async function TransactionsPage({
   return (
     <TransactionsView
       accounts={accounts}
+      budgets={budgets}
       attachmentsByTransaction={attachmentsByTransaction}
       categories={categories}
       accountId={accountId ?? ""}

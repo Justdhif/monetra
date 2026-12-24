@@ -24,7 +24,7 @@ export function AccountDetailSheetContent({
   onDataChange?: () => void;
   onModalOpenChange?: (open: boolean) => void;
 }) {
-  const { account, transactions, accounts, categories, attachmentsByTransaction } =
+  const { account, transactions, accounts, budgets, categories, attachmentsByTransaction } =
     data;
 
   return (
@@ -63,6 +63,7 @@ export function AccountDetailSheetContent({
                   <TransactionListItem
                     accountContextId={account.id}
                     accounts={accounts}
+                    budgets={budgets}
                     attachments={attachmentsByTransaction[transaction.id] ?? []}
                     categories={categories}
                     onModalOpenChange={onModalOpenChange}

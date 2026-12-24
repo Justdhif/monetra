@@ -77,7 +77,7 @@ export function BudgetDialog({
         <DialogHeader>
           <DialogTitle>{budget ? "Edit budget" : "Create a budget"}</DialogTitle>
           <DialogDescription>
-            Set an expense category limit and its budget period.
+            Set a category or reusable transaction budget and its period.
           </DialogDescription>
         </DialogHeader>
         <BudgetForm

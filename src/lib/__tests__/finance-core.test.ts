@@ -20,6 +20,7 @@ import {
   getIdrBudgetsOverlappingMonth,
   summarizeBudgetOverview,
 } from "../budget-overview.ts";
+import { parseWhatsAppActionCommand } from "../whatsapp-command.ts";
 
 describe("formatMoney and decimal-safe division", () => {
   it("formats IDR amounts without trailing decimal zeros", () => {
@@ -126,6 +127,100 @@ describe("finance validation schemas", () => {
       currency: "IDR",
       periodStart: "2026-12-31",
       periodEnd: "2026-12-01",
+    });
+
+    it("supports category and reusable transaction budgets without mixing their references", () => {
+      const now = new Date();
+      const monthStart = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
+      )
+        .toISOString()
+        .slice(0, 10);
+      const monthEnd = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0),
+      )
+        .toISOString()
+        .slice(0, 10);
+      const period = {
+        name: "Game fund",
+        amount: "500000",
+        currency: "IDR",
+        periodStart: monthStart,
+        periodEnd: monthEnd,
+      };
+
+      assert.equal(
+        budgetSchema.safeParse({
+          ...period,
+          budgetType: "category",
+        }).success,
+        false,
+      );
+      assert.equal(
+        budgetSchema.safeParse({
+          ...period,
+          budgetType: "transaction",
+        }).success,
+        true,
+      );
+      assert.equal(
+        budgetSchema.safeParse({
+          ...period,
+          budgetType: "transaction",
+          categoryId: categoryA,
+        }).success,
+        false,
+      );
+    });
+
+    it("allows transaction budgets only on expense transactions", () => {
+      const expense = transactionSchema.safeParse({
+        type: "expense",
+        amount: "50000",
+        accountId: accountA,
+        categoryId: categoryA,
+        budgetId: "44444444-4444-4444-8444-444444444444",
+        occurredAt: "2026-12-18",
+      });
+      const income = transactionSchema.safeParse({
+        type: "income",
+        amount: "50000",
+        accountId: accountA,
+        categoryId: categoryA,
+        budgetId: "44444444-4444-4444-8444-444444444444",
+        occurredAt: "2026-12-18",
+      });
+
+      assert.equal(expense.success, true);
+      assert.equal(income.success, false);
+    });
+
+    it("parses WhatsApp category budgets, transaction budgets, and budget-linked expenses", () => {
+      const categoryBudget = parseWhatsAppActionCommand(
+        "budget buat | category | Food | Food | 500000 | IDR | 2026-12-01 | 2026-12-31",
+      );
+      const transactionBudget = parseWhatsAppActionCommand(
+        "budget buat | transaction | Game fund | - | 500000 | IDR | 2026-12-01 | 2026-12-31",
+      );
+      const expense = parseWhatsAppActionCommand(
+        "keluar 50000 | Entertainment | Cash | - | Game fund",
+      );
+
+      assert.equal(
+        categoryBudget.kind === "budget-create" &&
+          categoryBudget.budget.budgetType === "category",
+        true,
+      );
+      assert.equal(
+        transactionBudget.kind === "budget-create" &&
+          transactionBudget.budget.budgetType === "transaction" &&
+          transactionBudget.budget.categoryName === undefined,
+        true,
+      );
+      assert.equal(
+        expense.kind === "draft" && expense.budgetName === "Game fund",
+        true,
+      );
     });
     assert.equal(invalidPeriod.success, false);
   });

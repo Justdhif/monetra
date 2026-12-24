@@ -117,7 +117,8 @@ export default async function BudgetsPage({
       if (status && budget.status !== status) return false;
       if (!query) return true;
 
-      const searchableText = `${budget.name} ${budget.categoryName}`.toLocaleLowerCase();
+      const searchableText =
+        `${budget.name} ${budget.categoryName ?? "transaction-specific"}`.toLocaleLowerCase();
       return searchableText.includes(query.toLocaleLowerCase());
     })
     .sort((left, right) => {

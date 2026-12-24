@@ -18,6 +18,7 @@ export const transactionSchema = z
     accountId: z.uuid(),
     destinationAccountId: z.union([z.uuid(), z.literal("")]).optional(),
     categoryId: z.union([z.uuid(), z.literal("")]).optional(),
+    budgetId: z.union([z.uuid(), z.literal("")]).optional(),
     adjustmentDirection: z
       .enum(["increase", "decrease"])
       .or(z.literal(""))
@@ -51,7 +52,10 @@ export const transactionSchema = z
           message: "Source and destination accounts must be different.",
         });
       }
-      if (input.categoryId || input.adjustmentDirection) {
+      if (
+        (input.categoryId && input.categoryId !== "") ||
+        input.adjustmentDirection
+      ) {
         context.addIssue({
           code: "custom",
           message: "Transfers cannot have a category or adjustment direction.",
@@ -65,8 +69,20 @@ export const transactionSchema = z
       });
     }
 
+    if (
+      input.type !== "expense" &&
+      input.budgetId &&
+      input.budgetId !== ""
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["budgetId"],
+        message: "Only expense transactions can use a budget.",
+      });
+    }
+
     if (input.type === "income" || input.type === "expense") {
-      if (!input.categoryId) {
+      if (!input.categoryId || input.categoryId === "") {
         context.addIssue({
           code: "custom",
           path: ["categoryId"],
@@ -83,7 +99,7 @@ export const transactionSchema = z
     }
 
     if (input.type === "adjustment") {
-      if (input.categoryId) {
+      if (input.categoryId && input.categoryId !== "") {
         context.addIssue({
           code: "custom",
           path: ["categoryId"],
@@ -107,12 +123,36 @@ export const categorySchema = z.object({
 
 export const budgetSchema = z
   .object({
-    categoryId: z.uuid(),
+    budgetType: z.enum(["category", "transaction"]).default("category"),
+    categoryId: z.union([z.uuid(), z.literal("")]).optional(),
     name: z.string().trim().min(1).max(80),
     amount: z.string().regex(positiveMoneyPattern),
     currency: z.string().trim().regex(/^[A-Za-z]{3}$/).toUpperCase(),
     periodStart: z.string().regex(datePattern),
     periodEnd: z.string().regex(datePattern),
+  })
+  .superRefine((input, context) => {
+    if (
+      input.budgetType === "category" &&
+      (!input.categoryId || input.categoryId === "")
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["categoryId"],
+        message: "Choose an expense category.",
+      });
+    }
+    if (
+      input.budgetType === "transaction" &&
+      input.categoryId &&
+      input.categoryId !== ""
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["categoryId"],
+        message: "Transaction budgets cannot be linked to a category.",
+      });
+    }
   })
   .refine(
     ({ periodStart, periodEnd }) => {

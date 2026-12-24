@@ -36,6 +36,9 @@ Jangan membuat file migration secara manual. Jangan mengubah migration yang tela
 - Pengeluaran menurunkan saldo akun sumber.
 - Transfer memindahkan saldo antara dua akun berbeda dengan mata uang yang sama.
 - Koreksi mengikuti arah `naik` atau `turun`.
+- Budget kategori dihitung dari transaksi expense dalam kategori dan periode yang sesuai.
+- Budget transaksi dapat dipilih ulang untuk beberapa expense; tautannya harus sesuai mata uang akun dan tanggal transaksi.
+- Penghapusan budget transaksi melepas semua tautan expense terkait secara atomik.
 - Update dan delete transaksi tidak boleh meninggalkan saldo atau cash flow tidak konsisten.
 - Lampiran hanya dapat diakses oleh pemilik transaksi.
 

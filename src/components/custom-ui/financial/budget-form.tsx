@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   createBudgetAction,
@@ -34,7 +34,8 @@ export function BudgetForm({
   budget?: {
     id: string;
     name: string;
-    categoryId: string;
+    budgetType: "category" | "transaction";
+    categoryId: string | null;
     amount: string;
     currency: string;
     periodStart: string;
@@ -49,6 +50,9 @@ export function BudgetForm({
   );
   const formRef = useRef<HTMLFormElement>(null);
   const router = useRouter();
+  const [budgetType, setBudgetType] = useState(
+    budget?.budgetType ?? "category",
+  );
   useFinanceActionToast(state);
 
   useEffect(() => {
@@ -94,18 +98,35 @@ export function BudgetForm({
           />
         </Label>
         <div className="space-y-2 text-sm font-medium">
-          <Label htmlFor="budget-category-select">Expense category</Label>
+          <Label htmlFor="budget-type-select">Budget type</Label>
           <CustomSelect
-            defaultValue={budget?.categoryId ?? ""}
-            id="budget-category-select"
-            name="categoryId"
-            options={categories.map((category) => ({
-              value: category.id,
-              label: category.name,
-            }))}
-            placeholder="Select a category"
+            id="budget-type-select"
+            name="budgetType"
+            onValueChange={(value) =>
+              setBudgetType(value === "transaction" ? "transaction" : "category")
+            }
+            options={[
+              { value: "category", label: "Category budget" },
+              { value: "transaction", label: "Transaction budget" },
+            ]}
+            value={budgetType}
           />
         </div>
+        {budgetType === "category" ? (
+          <div className="space-y-2 text-sm font-medium">
+            <Label htmlFor="budget-category-select">Expense category</Label>
+            <CustomSelect
+              defaultValue={budget?.categoryId ?? ""}
+              id="budget-category-select"
+              name="categoryId"
+              options={categories.map((category) => ({
+                value: category.id,
+                label: category.name,
+              }))}
+              placeholder="Select a category"
+            />
+          </div>
+        ) : null}
         <Label className="flex-col items-stretch text-sm font-medium">
           Limit
           <MoneyInput
@@ -147,7 +168,7 @@ export function BudgetForm({
         {budget ? (
           <Input name="budgetId" type="hidden" value={budget.id} />
         ) : null}
-        {!categories.length ? (
+        {!categories.length && budgetType === "category" ? (
           <p className="text-sm text-muted-foreground sm:col-span-2">
             Add an expense category in Settings before creating a budget.
           </p>
@@ -167,7 +188,7 @@ export function BudgetForm({
         ) : null}
         <Button
           className={fixedFooter ? "min-h-11 w-full" : "min-h-11"}
-          disabled={pending || !categories.length}
+          disabled={pending || (budgetType === "category" && !categories.length)}
           type="submit"
         >
           {pending

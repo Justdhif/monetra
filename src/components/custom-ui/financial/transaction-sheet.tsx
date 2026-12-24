@@ -28,6 +28,7 @@ type FormProps = ComponentProps<typeof TransactionForm>;
 export function TransactionSheet({
   accounts,
   categories,
+  budgets,
   transaction,
   attachments = [],
   triggerLabel,
@@ -40,6 +41,7 @@ export function TransactionSheet({
 }: {
   accounts: FormProps["accounts"];
   categories: FormProps["categories"];
+  budgets: FormProps["budgets"];
   transaction?: FormProps["transaction"];
   attachments?: AttachmentItem[];
   triggerLabel?: string;
@@ -106,6 +108,7 @@ export function TransactionSheet({
 
         <TransactionForm
           accounts={accounts}
+          budgets={budgets}
           categories={categories}
           deleteSlot={
             transaction ? (

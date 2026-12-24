@@ -389,6 +389,7 @@ export function DashboardView({
                 <li key={transaction.id}>
                   <TransactionListItem
                     accounts={data.accounts}
+                    budgets={budgets}
                     attachments={attachmentsByTransaction[transaction.id] ?? []}
                     categories={categories}
                     transaction={transaction}

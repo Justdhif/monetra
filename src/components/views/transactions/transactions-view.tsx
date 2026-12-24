@@ -12,17 +12,20 @@ import { Plus, ReceiptText } from "lucide-react";
 import { MobilePageHeaderPortal } from "@/components/custom-ui/app-shell/mobile-page-header-portal";
 import type {
   getAccounts,
+  getBudgets,
   getCategories,
   getTransactions,
 } from "@/infrastructure/database/repositories/finance-repository";
 
 type AccountList = Awaited<ReturnType<typeof getAccounts>>;
 type CategoryList = Awaited<ReturnType<typeof getCategories>>;
+type BudgetList = Awaited<ReturnType<typeof getBudgets>>;
 type TransactionList = Awaited<ReturnType<typeof getTransactions>>;
 
 export function TransactionsView({
   accounts,
   categories,
+  budgets,
   transactions,
   attachmentsByTransaction,
   selectedDate,
@@ -36,6 +39,7 @@ export function TransactionsView({
 }: {
   accounts: AccountList;
   categories: CategoryList;
+  budgets: BudgetList;
   transactions: TransactionList;
   attachmentsByTransaction: Record<string, AttachmentItem[]>;
   selectedDate: string;
@@ -74,6 +78,7 @@ export function TransactionsView({
         action={
           <TransactionModal
             accounts={accounts}
+            budgets={budgets}
             categories={categories}
             triggerClassName="size-10 min-h-10 rounded-xl p-0"
             triggerContent={
@@ -99,6 +104,7 @@ export function TransactionsView({
         </div>
         <TransactionModal
           accounts={accounts}
+          budgets={budgets}
           categories={categories}
           triggerClassName="min-h-11 gap-2 rounded-xl px-4 text-sm font-medium"
         />
@@ -140,6 +146,7 @@ export function TransactionsView({
                   <li key={transaction.id}>
                     <TransactionListItem
                       accounts={accounts}
+                      budgets={budgets}
                       attachments={
                         attachmentsByTransaction[transaction.id] ?? []
                       }

@@ -190,7 +190,7 @@ const tools = [
           command: {
             type: "string",
             description:
-              "A valid lowercase Monetra action command. Examples: 'budget ubah <ref> | Makan bulanan | Food | 500000 | IDR | 2026-12-01 | 2026-12-31', 'keluar 25000 | Food | Cash | makan siang', or 'hapus <transaction-ref>'.",
+              "A valid lowercase Monetra action command. Examples: 'budget ubah <ref> | category | Makan bulanan | Food | 500000 | IDR | 2026-12-01 | 2026-12-31', 'budget buat | transaction | Dana game | - | 500000 | IDR | 2026-12-01 | 2026-12-31', 'keluar 25000 | Food | Cash | makan siang | Dana game', or 'hapus <transaction-ref>'.",
           },
         },
         required: ["command"],
@@ -216,7 +216,8 @@ function getCurrentMonthRange(month?: string) {
 function formatBudgetReply(
   budgets: Array<{
     name: string;
-    category: string;
+    category: string | null;
+    budgetType: "category" | "transaction";
     amount: string;
     currency: string;
     periodStart: string;
@@ -234,7 +235,7 @@ function formatBudgetReply(
     "Daftar budget:",
     ...budgets.map(
       (budget) =>
-        `- ${budget.name} (${budget.category}) — batas ${budget.amount}; dipakai ${budget.used}; sisa ${budget.remaining}; periode ${budget.periodStart} sampai ${budget.periodEnd}; status ${budget.status}.`,
+        `- ${budget.name} (${budget.budgetType === "transaction" ? "budget transaksi" : budget.category}) — batas ${budget.amount}; dipakai ${budget.used}; sisa ${budget.remaining}; periode ${budget.periodStart} sampai ${budget.periodEnd}; status ${budget.status}.`,
     ),
   ].join("\n");
 }
@@ -379,6 +380,7 @@ export async function answerWithGroqAgent(
         "Use prepare_financial_action only with one valid lowercase command. It only creates a preview; clearly tell the user to choose Konfirmasi or Tolak. " +
         "Never confirm or cancel an action, never claim a change is completed before explicit user confirmation, and never expose internal IDs, user IDs, secrets, or tool syntax. " +
         "For budget edits, reuse the exact budget reference, category, currency, and period from get_budgets; change only fields the user requested. " +
+        "Create category budgets with 'budget buat | category | <name> | <expense category> | <amount> | <currency> | <start YYYY-MM-DD> | <end YYYY-MM-DD>'. Create reusable transaction budgets with 'budget buat | transaction | <name> | - | <amount> | <currency> | <start YYYY-MM-DD> | <end YYYY-MM-DD>'. Attach a transaction budget only when the user explicitly names one; use 'keluar <amount> | <category> | <account> | <description or -> | <budget name>'. Never attach category budgets to transactions. " +
         "For transaction edits/deletes, use the reference from get_transactions. If a target is ambiguous, ask which one. For transaction reads, only use get_transactions with filters that match the user's requested scope; do not use unfiltered recent transactions to answer a date-specific request. " +
         "Interpret Indonesian thousands separators such as 500.000 as 500000 when preparing an amount. " +
         "Do not give professional investment, tax, or legal advice; provide general information and suggest a qualified professional when appropriate.",
@@ -599,6 +601,7 @@ export async function answerWithGroqAgent(
               reference: budget.id.slice(0, 8),
               name: budget.name,
               category: budget.categoryName,
+              budgetType: budget.budgetType,
               amount: formatMoney(budget.amount, budget.currency),
               currency: budget.currency,
               periodStart: budget.periodStart,

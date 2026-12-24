@@ -11,6 +11,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { categories } from "./category.schema";
+import { budgets } from "./budget.schema";
 import { financialAccounts } from "./financial_account.schema";
 
 export const transactions = pgTable(
@@ -21,6 +22,7 @@ export const transactions = pgTable(
     accountId: uuid("account_id").notNull(),
     destinationAccountId: uuid("destination_account_id"),
     categoryId: uuid("category_id"),
+    budgetId: uuid("budget_id"),
     type: text("type").notNull(),
     amount: numeric("amount", { precision: 19, scale: 4 }).notNull(),
     adjustmentDirection: text("adjustment_direction"),
@@ -51,6 +53,15 @@ export const transactions = pgTable(
       columns: [table.userId, table.categoryId],
       foreignColumns: [categories.userId, categories.id],
     }).onDelete("restrict"),
+    foreignKey({
+      name: "transactions_user_budget_fk",
+      columns: [table.userId, table.budgetId],
+      foreignColumns: [budgets.userId, budgets.id],
+    }).onDelete("restrict"),
+    check(
+      "transactions_budget_type_check",
+      sql`${table.budgetId} IS NULL OR ${table.type} = 'expense'`,
+    ),
     check(
       "transactions_type_check",
       sql`${table.type} IN ('income', 'expense', 'transfer', 'adjustment')`,
@@ -100,6 +111,11 @@ export const transactions = pgTable(
     index("transactions_user_category_occurred_at_idx").on(
       table.userId,
       table.categoryId,
+      table.occurredAt,
+    ),
+    index("transactions_user_budget_occurred_at_idx").on(
+      table.userId,
+      table.budgetId,
       table.occurredAt,
     ),
   ],

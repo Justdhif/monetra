@@ -111,6 +111,7 @@ export function TransactionListItem({
   transaction,
   accounts,
   categories,
+  budgets = [],
   attachments = [],
   accountContextId,
   onModalOpenChange,
@@ -119,6 +120,7 @@ export function TransactionListItem({
   transaction: TransactionListItemData;
   accounts: ModalProps["accounts"];
   categories: ModalProps["categories"];
+  budgets?: ModalProps["budgets"];
   attachments?: AttachmentItem[];
   accountContextId?: string;
   onModalOpenChange?: (open: boolean) => void;
@@ -141,6 +143,7 @@ export function TransactionListItem({
     <TransactionModal
       accounts={accounts}
       attachments={attachments}
+      budgets={budgets}
       categories={categories}
       onOpenChange={onModalOpenChange}
       onSuccess={onSuccess}

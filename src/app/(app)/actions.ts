@@ -19,6 +19,7 @@ import {
   getAccountById,
   getAccounts,
   getAttachmentsForTransactions,
+  getBudgets,
   getTransactionAttachments,
   getCategories,
   getTransactionsForAccount,
@@ -71,6 +72,7 @@ export interface AccountDetailData {
     Awaited<ReturnType<typeof getTransactionsForAccount>>
   >;
   accounts: Awaited<ReturnType<typeof getAccounts>>;
+  budgets: Awaited<ReturnType<typeof getBudgets>>;
   categories: Awaited<ReturnType<typeof getCategories>>;
   attachmentsByTransaction: Record<
     string,
@@ -125,10 +127,11 @@ export async function getAccountDetailAction(
   }
 
   const user = await requireCurrentUser();
-  const [account, transactions, accounts, categories] = await Promise.all([
+  const [account, transactions, accounts, budgets, categories] = await Promise.all([
     getAccountById(user.id, parsedId.data),
     getTransactionsForAccount(user.id, parsedId.data),
     getAccounts(user.id),
+    getBudgets(user.id),
     getCategories(user.id),
   ]);
 
@@ -153,6 +156,7 @@ export async function getAccountDetailAction(
       account,
       transactions,
       accounts,
+      budgets,
       categories,
       attachmentsByTransaction,
     },
@@ -204,6 +208,7 @@ export async function createTransactionAction(
     accountId: readFormString(formData, "accountId"),
     destinationAccountId: readFormString(formData, "destinationAccountId"),
     categoryId: readFormString(formData, "categoryId"),
+    budgetId: readFormString(formData, "budgetId"),
     adjustmentDirection: readFormString(formData, "adjustmentDirection"),
     description: readFormString(formData, "description"),
     occurredAt: readFormString(formData, "occurredAt"),
@@ -239,6 +244,7 @@ export async function createTransactionAction(
       ...parsed.data,
       destinationAccountId: parsed.data.destinationAccountId || undefined,
       categoryId: parsed.data.categoryId || undefined,
+      budgetId: parsed.data.budgetId || undefined,
       adjustmentDirection:
         parsed.data.adjustmentDirection === ""
           ? undefined
@@ -302,6 +308,7 @@ export async function updateTransactionAction(
     accountId: readFormString(formData, "accountId"),
     destinationAccountId: readFormString(formData, "destinationAccountId"),
     categoryId: readFormString(formData, "categoryId"),
+    budgetId: readFormString(formData, "budgetId"),
     adjustmentDirection: readFormString(formData, "adjustmentDirection"),
     description: readFormString(formData, "description"),
     occurredAt: readFormString(formData, "occurredAt"),
@@ -659,6 +666,7 @@ export async function createBudgetAction(
   void _previousState;
   const parsed = budgetSchema.safeParse({
     categoryId: readFormString(formData, "categoryId"),
+    budgetType: readFormString(formData, "budgetType") || "category",
     name: readFormString(formData, "name"),
     amount: readFormString(formData, "amount"),
     currency: readFormString(formData, "currency"),
@@ -692,6 +700,7 @@ export async function updateBudgetAction(
   const parsedId = z.uuid().safeParse(readFormString(formData, "budgetId"));
   const parsed = budgetSchema.safeParse({
     categoryId: readFormString(formData, "categoryId"),
+    budgetType: readFormString(formData, "budgetType") || "category",
     name: readFormString(formData, "name"),
     amount: readFormString(formData, "amount"),
     currency: readFormString(formData, "currency"),

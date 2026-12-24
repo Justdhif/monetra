@@ -21,6 +21,7 @@ export type WhatsAppTransactionInput = {
   accountId: string;
   destinationAccountId?: string;
   categoryId?: string;
+  budgetId?: string;
   adjustmentDirection?: "increase" | "decrease";
   description?: string;
   occurredAt: string;
@@ -32,7 +33,8 @@ export type WhatsAppTransactionPreview = {
   currency: string;
   accountName: string;
   destinationAccountName?: string;
-  categoryName?: string;
+  categoryName?: string | null;
+  budgetName?: string;
   adjustmentDirection?: "increase" | "decrease";
   description?: string;
   occurredAt: string;
@@ -40,7 +42,8 @@ export type WhatsAppTransactionPreview = {
 };
 
 export type WhatsAppBudgetInput = {
-  categoryId: string;
+  budgetType: "category" | "transaction";
+  categoryId?: string;
   name: string;
   amount: string;
   currency: string;
@@ -48,8 +51,12 @@ export type WhatsAppBudgetInput = {
   periodEnd: string;
 };
 
-export type WhatsAppBudgetPreview = WhatsAppBudgetInput & {
-  categoryName: string;
+export type WhatsAppBudgetPreview = Omit<
+  WhatsAppBudgetInput,
+  "categoryId"
+> & {
+  categoryId?: string | null;
+  categoryName?: string | null;
   used?: string;
   remaining?: string;
   status?: string;

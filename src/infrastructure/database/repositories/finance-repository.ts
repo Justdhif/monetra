@@ -13,7 +13,10 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { budgets } from "@/infrastructure/database/schema/budget.schema";
+import {
+  budgets,
+  type BudgetType,
+} from "@/infrastructure/database/schema/budget.schema";
 import { db } from "@/infrastructure/database/client";
 import { categories } from "@/infrastructure/database/schema/category.schema";
 import { financialAccounts } from "@/infrastructure/database/schema/financial_account.schema";
@@ -57,13 +60,15 @@ export interface TransactionInput {
   accountId: string;
   destinationAccountId?: string;
   categoryId?: string;
+  budgetId?: string;
   adjustmentDirection?: AdjustmentDirection;
   description?: string;
   occurredAt: Date;
 }
 
 export interface BudgetInput {
-  categoryId: string;
+  budgetType: BudgetType;
+  categoryId?: string;
   name: string;
   amount: string;
   currency: string;
@@ -240,6 +245,7 @@ export async function createTransaction(
       accountId: input.accountId,
       destinationAccountId: input.destinationAccountId ?? null,
       categoryId,
+      budgetId: input.budgetId || null,
       type: input.type,
       amount: input.amount,
       adjustmentDirection: input.adjustmentDirection ?? null,
@@ -286,6 +292,9 @@ export async function validateTransaction(
     throw new FinanceInputError(
       "Adjustments require a direction and cannot have a category.",
     );
+  }
+  if (input.type !== "expense" && input.budgetId) {
+    throw new FinanceInputError("Only expense transactions can use a budget.");
   }
 
   const accountIds = [
@@ -365,6 +374,33 @@ export async function validateTransaction(
     throw new FinanceInputError("Choose an adjustment direction.");
   }
 
+  if (input.budgetId) {
+    const [budget] = await db
+      .select({
+        id: budgets.id,
+        budgetType: budgets.budgetType,
+        currency: budgets.currency,
+        periodStart: budgets.periodStart,
+        periodEnd: budgets.periodEnd,
+      })
+      .from(budgets)
+      .where(and(eq(budgets.id, input.budgetId), eq(budgets.userId, userId)))
+      .limit(1);
+    const transactionDate = input.occurredAt.toISOString().slice(0, 10);
+
+    if (
+      !budget ||
+      budget.budgetType !== "transaction" ||
+      budget.currency !== sourceAccount?.currency ||
+      transactionDate < budget.periodStart ||
+      transactionDate > budget.periodEnd
+    ) {
+      throw new FinanceInputError(
+        "Choose a transaction budget with a matching currency and date.",
+      );
+    }
+  }
+
   return categoryId;
 }
 
@@ -410,6 +446,7 @@ export async function updateTransaction(
         accountId: input.accountId,
         destinationAccountId: input.destinationAccountId ?? null,
         categoryId,
+        budgetId: input.budgetId || null,
         type: input.type,
         amount: input.amount,
         adjustmentDirection: input.adjustmentDirection ?? null,
@@ -757,28 +794,31 @@ export async function getCategoriesIncludingArchived(userId: string) {
 }
 
 export async function createBudget(userId: string, input: BudgetInput) {
-  const [category] = await db
-    .select({ id: categories.id })
-    .from(categories)
-    .where(
-      and(
-        eq(categories.id, input.categoryId),
-        eq(categories.userId, userId),
-        eq(categories.type, "expense"),
-        eq(categories.isArchived, false),
-      ),
-    )
-    .limit(1);
+  if (input.budgetType === "category") {
+    const [category] = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(
+        and(
+          input.categoryId ? eq(categories.id, input.categoryId) : undefined,
+          eq(categories.userId, userId),
+          eq(categories.type, "expense"),
+          eq(categories.isArchived, false),
+        ),
+      )
+      .limit(1);
 
-  if (!category) {
-    throw new FinanceInputError(
-      "Choose an active expense category that belongs to your profile.",
-    );
+    if (!category) {
+      throw new FinanceInputError(
+        "Choose an active expense category that belongs to your profile.",
+      );
+    }
   }
 
   await db.insert(budgets).values({
     userId,
-    categoryId: input.categoryId,
+    budgetType: input.budgetType,
+    categoryId: input.budgetType === "category" ? input.categoryId : null,
     name: input.name,
     amount: input.amount,
     currency: input.currency,
@@ -792,29 +832,88 @@ export async function updateBudget(
   budgetId: string,
   input: BudgetInput,
 ) {
-  const [category] = await db
-    .select({ id: categories.id })
-    .from(categories)
-    .where(
-      and(
-        eq(categories.id, input.categoryId),
-        eq(categories.userId, userId),
-        eq(categories.type, "expense"),
-        eq(categories.isArchived, false),
-      ),
-    )
-    .limit(1);
+  if (input.budgetType === "category") {
+    const [category] = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(
+        and(
+          input.categoryId ? eq(categories.id, input.categoryId) : undefined,
+          eq(categories.userId, userId),
+          eq(categories.type, "expense"),
+          eq(categories.isArchived, false),
+        ),
+      )
+      .limit(1);
 
-  if (!category) {
-    throw new FinanceInputError(
-      "Choose an active expense category that belongs to your profile.",
-    );
+    if (!category) {
+      throw new FinanceInputError(
+        "Choose an active expense category that belongs to your profile.",
+      );
+    }
+  }
+
+  if (input.budgetType === "transaction") {
+    const [invalidLinkedTransaction] = await db
+      .select({ id: transactions.id })
+      .from(transactions)
+      .innerJoin(
+        financialAccounts,
+        and(
+          eq(financialAccounts.id, transactions.accountId),
+          eq(financialAccounts.userId, transactions.userId),
+        ),
+      )
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          eq(transactions.budgetId, budgetId),
+          eq(transactions.type, "expense"),
+          or(
+            sql`${financialAccounts.currency} <> ${input.currency}`,
+            lt(transactions.occurredAt, new Date(`${input.periodStart}T00:00:00Z`)),
+            gte(
+              transactions.occurredAt,
+              new Date(
+                new Date(`${input.periodEnd}T00:00:00Z`).getTime() +
+                  24 * 60 * 60 * 1000,
+              ),
+            ),
+          ),
+        ),
+      )
+      .limit(1);
+
+    if (invalidLinkedTransaction) {
+      throw new FinanceInputError(
+        "The budget period and currency must include all linked transactions.",
+      );
+    }
+  }
+
+  if (input.budgetType === "category") {
+    const [linkedTransaction] = await db
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          eq(transactions.budgetId, budgetId),
+        ),
+      )
+      .limit(1);
+    if (linkedTransaction) {
+      throw new FinanceInputError(
+        "Unlink the transactions before changing this to a category budget.",
+      );
+    }
   }
 
   const [budget] = await db
     .update(budgets)
     .set({
-      categoryId: input.categoryId,
+      budgetType: input.budgetType,
+      categoryId: input.budgetType === "category" ? input.categoryId : null,
       name: input.name,
       amount: input.amount,
       currency: input.currency,
@@ -844,6 +943,7 @@ export async function getBudgets(userId: string) {
   return db
     .select({
       id: budgets.id,
+      budgetType: budgets.budgetType,
       name: budgets.name,
       amount: budgets.amount,
       currency: budgets.currency,
@@ -861,7 +961,7 @@ export async function getBudgets(userId: string) {
       END`,
     })
     .from(budgets)
-    .innerJoin(
+    .leftJoin(
       categories,
       and(
         eq(categories.id, budgets.categoryId),
@@ -872,8 +972,17 @@ export async function getBudgets(userId: string) {
       transactions,
       and(
         eq(transactions.userId, budgets.userId),
-        eq(transactions.categoryId, budgets.categoryId),
         eq(transactions.type, "expense"),
+        or(
+          and(
+            eq(budgets.budgetType, "category"),
+            eq(transactions.categoryId, budgets.categoryId),
+          ),
+          and(
+            eq(budgets.budgetType, "transaction"),
+            eq(transactions.budgetId, budgets.id),
+          ),
+        ),
       ),
     )
     .leftJoin(
@@ -891,6 +1000,7 @@ export async function getBudgets(userId: string) {
       budgets.currency,
       budgets.periodStart,
       budgets.periodEnd,
+      budgets.budgetType,
       categories.name,
       categories.id,
     )
@@ -898,10 +1008,22 @@ export async function getBudgets(userId: string) {
 }
 
 export async function deleteBudget(userId: string, budgetId: string) {
-  const [deleted] = await db
-    .delete(budgets)
-    .where(and(eq(budgets.id, budgetId), eq(budgets.userId, userId)))
-    .returning({ id: budgets.id });
+  const [deleted] = await db.transaction(async (tx) => {
+    await tx
+      .update(transactions)
+      .set({ budgetId: null })
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          eq(transactions.budgetId, budgetId),
+        ),
+      );
+
+    return tx
+      .delete(budgets)
+      .where(and(eq(budgets.id, budgetId), eq(budgets.userId, userId)))
+      .returning({ id: budgets.id });
+  });
 
   if (!deleted) throw new FinanceInputError("Budget was not found.");
 }
@@ -959,6 +1081,7 @@ export async function getTransactions(
       id: transactions.id,
       accountId: transactions.accountId,
       categoryId: transactions.categoryId,
+      budgetId: transactions.budgetId,
       type: transactions.type,
       amount: transactions.amount,
       description: transactions.description,
@@ -1351,6 +1474,7 @@ export async function getTransactionsForAccount(
       accountId: transactions.accountId,
       destinationAccountId: transactions.destinationAccountId,
       categoryId: transactions.categoryId,
+      budgetId: transactions.budgetId,
       type: transactions.type,
       amount: transactions.amount,
       description: transactions.description,

@@ -3,6 +3,7 @@ export type WhatsAppTransactionCommand = {
   amount: string;
   accountName: string;
   categoryName?: string;
+  budgetName?: string;
   destinationAccountName?: string;
   adjustmentDirection?: "increase" | "decrease";
   description?: string;
@@ -10,8 +11,9 @@ export type WhatsAppTransactionCommand = {
 };
 
 export type WhatsAppBudgetCommand = {
+  budgetType: "category" | "transaction";
   name: string;
-  categoryName: string;
+  categoryName?: string;
   amount: string;
   currency: string;
   periodStart: string;
@@ -380,19 +382,21 @@ function parseTransactionEntry(
         amount,
         accountName: fields[0],
         destinationAccountName: fields[1],
-        description: fields[2] || undefined,
+        description:
+          fields[2] && fields[2] !== "-" ? fields[2] : undefined,
         ...(date ? { occurredAt: date } : {}),
       };
     }
 
     if (
       fields.length < 2 ||
-      fields.length > 3 ||
+      fields.length > 4 ||
       !fields[0] ||
       fields[0].length > 60 ||
       !fields[1] ||
       fields[1].length > 80 ||
-      (fields[2]?.length ?? 0) > 200
+      (fields[2]?.length ?? 0) > 200 ||
+      (fields[3]?.length ?? 0) > 80
     ) {
       return null;
     }
@@ -402,7 +406,9 @@ function parseTransactionEntry(
       amount,
       categoryName: fields[0],
       accountName: fields[1],
-      description: fields[2] || undefined,
+      description:
+        fields[2] && fields[2] !== "-" ? fields[2] : undefined,
+      budgetName: fields[3] || undefined,
       ...(date ? { occurredAt: date } : {}),
     };
   }
@@ -436,16 +442,21 @@ function parseTransactionEntry(
 
 function parseBudgetFields(input: string): WhatsAppBudgetCommand | null {
   const fields = input.split("|").map((field) => field.trim());
-  if (fields.length !== 6) {
+  const hasType = fields.length === 7;
+  if (!hasType && fields.length !== 6) {
     return null;
   }
 
-  const [name, categoryName, amount, currency, periodStart, periodEnd] = fields;
+  const [budgetType, name, categoryName, amount, currency, periodStart, periodEnd] =
+    hasType ? fields : ["category", ...fields];
+  if (budgetType !== "category" && budgetType !== "transaction") return null;
+  const normalizedCategory = categoryName === "-" ? "" : categoryName;
   if (
     !name ||
     name.length > 80 ||
-    !categoryName ||
-    categoryName.length > 60 ||
+    (budgetType === "category" &&
+      (!normalizedCategory || normalizedCategory.length > 60)) ||
+    (budgetType === "transaction" && normalizedCategory) ||
     !new RegExp(`^${amountPattern}$`).test(amount) ||
     !/^[A-Za-z]{3}$/.test(currency) ||
     !datePattern.test(periodStart) ||
@@ -455,8 +466,9 @@ function parseBudgetFields(input: string): WhatsAppBudgetCommand | null {
   }
 
   return {
+    budgetType,
     name,
-    categoryName,
+    categoryName: normalizedCategory || undefined,
     amount,
     currency: currency.toUpperCase(),
     periodStart,

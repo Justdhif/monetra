@@ -5,6 +5,7 @@ import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/infrastructure/database/client";
 import { categories } from "@/infrastructure/database/schema/category.schema";
+import { budgets } from "@/infrastructure/database/schema/budget.schema";
 import { financialAccounts } from "@/infrastructure/database/schema/financial_account.schema";
 import {
   transactionAttachments,
@@ -345,6 +346,8 @@ export async function findWhatsAppTransactionsByReference(
       destinationAccountName: destinationAccounts.name,
       categoryId: transactions.categoryId,
       categoryName: categories.name,
+      budgetId: transactions.budgetId,
+      budgetName: budgets.name,
       adjustmentDirection: transactions.adjustmentDirection,
       attachmentCount: sql<number>`(
         SELECT count(*)::int
@@ -373,6 +376,13 @@ export async function findWhatsAppTransactionsByReference(
       and(
         eq(categories.userId, transactions.userId),
         eq(categories.id, transactions.categoryId),
+      ),
+    )
+    .leftJoin(
+      budgets,
+      and(
+        eq(budgets.userId, transactions.userId),
+        eq(budgets.id, transactions.budgetId),
       ),
     )
     .where(
@@ -405,6 +415,8 @@ export async function findWhatsAppTransactionsByAmount(
       destinationAccountName: destinationAccounts.name,
       categoryId: transactions.categoryId,
       categoryName: categories.name,
+      budgetId: transactions.budgetId,
+      budgetName: budgets.name,
       adjustmentDirection: transactions.adjustmentDirection,
       attachmentCount: sql<number>`(
         SELECT count(*)::int
@@ -433,6 +445,13 @@ export async function findWhatsAppTransactionsByAmount(
       and(
         eq(categories.userId, transactions.userId),
         eq(categories.id, transactions.categoryId),
+      ),
+    )
+    .leftJoin(
+      budgets,
+      and(
+        eq(budgets.userId, transactions.userId),
+        eq(budgets.id, transactions.budgetId),
       ),
     )
     .where(
@@ -1012,7 +1031,7 @@ async function executeWhatsAppPendingAction(
       ),
       mutation AS (
         INSERT INTO transactions (
-          id, user_id, account_id, destination_account_id, category_id,
+          id, user_id, account_id, destination_account_id, category_id, budget_id,
           type, amount, adjustment_direction, description, occurred_at
         )
         SELECT
@@ -1021,6 +1040,7 @@ async function executeWhatsAppPendingAction(
           (c.payload->'input'->>'accountId')::uuid,
           NULLIF(c.payload->'input'->>'destinationAccountId', '')::uuid,
           NULLIF(c.payload->'input'->>'categoryId', '')::uuid,
+          NULLIF(c.payload->'input'->>'budgetId', '')::uuid,
           c.payload->'input'->>'type',
           (c.payload->'input'->>'amount')::numeric,
           NULLIF(c.payload->'input'->>'adjustmentDirection', ''),
@@ -1060,6 +1080,27 @@ async function executeWhatsAppPendingAction(
                 AND source.is_archived = false
                 AND destination.is_archived = false
                 AND source.currency = destination.currency
+            )
+          )
+          AND (
+            NULLIF(c.payload->'input'->>'budgetId', '') IS NULL
+            OR (
+              c.payload->'input'->>'type' = 'expense'
+              AND EXISTS (
+                SELECT 1
+                FROM budgets budget
+                JOIN accounts source
+                  ON source.user_id = budget.user_id
+                WHERE budget.user_id = c.user_id
+                  AND budget.id = NULLIF(c.payload->'input'->>'budgetId', '')::uuid
+                  AND budget.budget_type = 'transaction'
+                  AND budget.currency = source.currency
+                  AND source.id = (c.payload->'input'->>'accountId')::uuid
+                  AND (c.payload->'input'->>'occurredAt')::timestamptz >=
+                    (budget.period_start::timestamp AT TIME ZONE 'UTC')
+                  AND (c.payload->'input'->>'occurredAt')::timestamptz <
+                    ((budget.period_end + 1)::timestamp AT TIME ZONE 'UTC')
+              )
             )
           )
         RETURNING id::text AS target_id
@@ -1200,6 +1241,7 @@ async function executeWhatsAppPendingAction(
         SET account_id = (c.payload->'input'->>'accountId')::uuid,
             destination_account_id = NULLIF(c.payload->'input'->>'destinationAccountId', '')::uuid,
             category_id = NULLIF(c.payload->'input'->>'categoryId', '')::uuid,
+            budget_id = NULLIF(c.payload->'input'->>'budgetId', '')::uuid,
             type = c.payload->'input'->>'type',
             amount = (c.payload->'input'->>'amount')::numeric,
             adjustment_direction = NULLIF(c.payload->'input'->>'adjustmentDirection', ''),
@@ -1244,6 +1286,27 @@ async function executeWhatsAppPendingAction(
                 AND source.currency = destination.currency
             )
           )
+          AND (
+            NULLIF(c.payload->'input'->>'budgetId', '') IS NULL
+            OR (
+              c.payload->'input'->>'type' = 'expense'
+              AND EXISTS (
+                SELECT 1
+                FROM budgets budget
+                JOIN financial_accounts source
+                  ON source.user_id = budget.user_id
+                WHERE budget.user_id = c.user_id
+                  AND budget.id = NULLIF(c.payload->'input'->>'budgetId', '')::uuid
+                  AND budget.budget_type = 'transaction'
+                  AND budget.currency = source.currency
+                  AND source.id = (c.payload->'input'->>'accountId')::uuid
+                  AND (c.payload->'input'->>'occurredAt')::timestamptz >=
+                    (budget.period_start::timestamp AT TIME ZONE 'UTC')
+                  AND (c.payload->'input'->>'occurredAt')::timestamptz <
+                    ((budget.period_end + 1)::timestamp AT TIME ZONE 'UTC')
+              )
+            )
+          )
         RETURNING target.id::text AS target_id
       ),
       completed AS (
@@ -1286,12 +1349,14 @@ async function executeWhatsAppPendingAction(
       WITH ${candidate},
       mutation AS (
         INSERT INTO budgets (
-          id, user_id, category_id, name, amount, currency, period_start, period_end
+          id, user_id, budget_type, category_id, name, amount, currency,
+          period_start, period_end
         )
         SELECT
           (c.payload->>'recordId')::uuid,
           c.user_id,
-          (c.payload->'input'->>'categoryId')::uuid,
+          c.payload->'input'->>'budgetType',
+          NULLIF(c.payload->'input'->>'categoryId', '')::uuid,
           c.payload->'input'->>'name',
           (c.payload->'input'->>'amount')::numeric,
           c.payload->'input'->>'currency',
@@ -1299,13 +1364,22 @@ async function executeWhatsAppPendingAction(
           (c.payload->'input'->>'periodEnd')::date
         FROM candidate c
         WHERE c.action_type = 'budget-create'
-          AND EXISTS (
-            SELECT 1
-            FROM categories category
-            WHERE category.user_id = c.user_id
-              AND category.id = (c.payload->'input'->>'categoryId')::uuid
-              AND category.type = 'expense'
-              AND category.is_archived = false
+          AND (
+            (
+              c.payload->'input'->>'budgetType' = 'category'
+              AND EXISTS (
+                SELECT 1
+                FROM categories category
+                WHERE category.user_id = c.user_id
+                  AND category.id = NULLIF(c.payload->'input'->>'categoryId', '')::uuid
+                  AND category.type = 'expense'
+                  AND category.is_archived = false
+              )
+            )
+            OR (
+              c.payload->'input'->>'budgetType' = 'transaction'
+              AND NULLIF(c.payload->'input'->>'categoryId', '') IS NULL
+            )
           )
         RETURNING id::text AS target_id
       ),
@@ -1326,7 +1400,8 @@ async function executeWhatsAppPendingAction(
       WITH ${candidate},
       mutation AS (
         UPDATE budgets target
-        SET category_id = (c.payload->'input'->>'categoryId')::uuid,
+        SET budget_type = c.payload->'input'->>'budgetType',
+            category_id = NULLIF(c.payload->'input'->>'categoryId', '')::uuid,
             name = c.payload->'input'->>'name',
             amount = (c.payload->'input'->>'amount')::numeric,
             currency = c.payload->'input'->>'currency',
@@ -1337,13 +1412,48 @@ async function executeWhatsAppPendingAction(
         WHERE c.action_type = 'budget-update'
           AND target.id = (c.payload->>'budgetId')::uuid
           AND target.user_id = c.user_id
-          AND EXISTS (
-            SELECT 1
-            FROM categories category
-            WHERE category.user_id = c.user_id
-              AND category.id = (c.payload->'input'->>'categoryId')::uuid
-              AND category.type = 'expense'
-              AND category.is_archived = false
+          AND (
+            (
+              c.payload->'input'->>'budgetType' = 'category'
+              AND NULLIF(c.payload->'input'->>'categoryId', '') IS NOT NULL
+              AND EXISTS (
+                SELECT 1
+                FROM categories category
+                WHERE category.user_id = c.user_id
+                  AND category.id = NULLIF(c.payload->'input'->>'categoryId', '')::uuid
+                  AND category.type = 'expense'
+                  AND category.is_archived = false
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM transactions linked
+                WHERE linked.user_id = c.user_id
+                  AND linked.budget_id = target.id
+              )
+            )
+            OR (
+              c.payload->'input'->>'budgetType' = 'transaction'
+              AND NULLIF(c.payload->'input'->>'categoryId', '') IS NULL
+              AND NOT EXISTS (
+                SELECT 1
+                FROM transactions linked
+                JOIN financial_accounts account
+                  ON account.user_id = linked.user_id
+                 AND account.id = linked.account_id
+                WHERE linked.user_id = c.user_id
+                  AND linked.budget_id = target.id
+                  AND (
+                    account.currency <> c.payload->'input'->>'currency'
+                    OR linked.occurred_at < (
+                      (c.payload->'input'->>'periodStart')::date::timestamp
+                      AT TIME ZONE 'UTC'
+                    )
+                    OR linked.occurred_at >= (
+                      ((c.payload->'input'->>'periodEnd')::date + 1)::timestamp
+                      AT TIME ZONE 'UTC'
+                    )
+                  )
+              )
+            )
           )
         RETURNING target.id::text AS target_id
       ),
@@ -1361,12 +1471,22 @@ async function executeWhatsAppPendingAction(
 
   return db.execute(sql`
     WITH ${candidate},
+    unlinked AS (
+      UPDATE transactions target
+      SET budget_id = NULL
+      FROM candidate c
+      WHERE c.action_type = 'budget-delete'
+        AND target.user_id = c.user_id
+        AND target.budget_id = (c.payload->>'budgetId')::uuid
+      RETURNING target.id
+    ),
     mutation AS (
       DELETE FROM budgets target
       USING candidate c
       WHERE c.action_type = 'budget-delete'
         AND target.id = (c.payload->>'budgetId')::uuid
         AND target.user_id = c.user_id
+        AND (SELECT count(*) FROM unlinked) >= 0
       RETURNING target.id::text AS target_id
     ),
     completed AS (

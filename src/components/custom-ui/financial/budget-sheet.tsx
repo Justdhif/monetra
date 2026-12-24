@@ -83,7 +83,7 @@ export function BudgetSheet({
         <SheetHeader className="shrink-0 border-b border-border px-5 pb-3 pt-1">
           <SheetTitle>{budget ? "Edit budget" : "Create a budget"}</SheetTitle>
           <SheetDescription>
-            Set an expense category limit and its budget period.
+            Set a category or reusable transaction budget and its period.
           </SheetDescription>
         </SheetHeader>
         <BudgetForm

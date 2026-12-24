@@ -246,6 +246,7 @@ function formatTransactionDetails(transaction: WhatsAppTransactionPreview) {
     `${transactionTypeLabel(transaction.type)}: ${formatMoney(transaction.amount, transaction.currency)}`,
     accountLabel,
     transaction.categoryName ? `Kategori: ${transaction.categoryName}` : "",
+    transaction.budgetName ? `Budget: ${transaction.budgetName}` : "",
     transaction.adjustmentDirection
       ? `Arah koreksi: ${transaction.adjustmentDirection === "increase" ? "menambah" : "mengurangi"} saldo`
       : "",
@@ -261,7 +262,7 @@ function formatTransactionDetails(transaction: WhatsAppTransactionPreview) {
 
 function formatBudgetDetails(budget: WhatsAppBudgetPreview) {
   return [
-    `${budget.name} · ${budget.categoryName}`,
+    `${budget.name} · ${budget.budgetType === "transaction" ? "Budget transaksi" : budget.categoryName ?? "Budget kategori"}`,
     `Limit: ${formatMoney(budget.amount, budget.currency)}`,
     budget.used !== undefined
       ? `Terpakai: ${formatMoney(budget.used, budget.currency)} · sisa ${formatMoney(budget.remaining ?? "0", budget.currency)} · status ${budget.status ?? "aman"}`
@@ -338,6 +339,7 @@ function toWhatsAppTransactionPreview(
     accountName: match.accountName,
     destinationAccountName: match.destinationAccountName ?? undefined,
     categoryName: match.categoryName ?? undefined,
+    budgetName: match.budgetName ?? undefined,
     adjustmentDirection:
       match.adjustmentDirection === "increase" ||
       match.adjustmentDirection === "decrease"
@@ -358,6 +360,7 @@ function toWhatsAppTransactionUpdateInput(
     accountId: match.accountId,
     destinationAccountId: match.destinationAccountId ?? "",
     categoryId: match.categoryId ?? "",
+    budgetId: match.budgetId ?? "",
     adjustmentDirection: match.adjustmentDirection ?? "",
     description: match.description ?? "",
     occurredAt: match.occurredAt.toISOString().slice(0, 10),
@@ -370,6 +373,7 @@ function toWhatsAppTransactionUpdateInput(
     accountId: parsed.data.accountId,
     destinationAccountId: parsed.data.destinationAccountId || undefined,
     categoryId: parsed.data.categoryId || undefined,
+    budgetId: parsed.data.budgetId || undefined,
     adjustmentDirection:
       parsed.data.adjustmentDirection === ""
         ? undefined
@@ -577,6 +581,15 @@ async function prepareTransactionInput(
           command.categoryName,
         )
       : null;
+  const budget =
+    command.type === "expense" && command.budgetName
+      ? findUniqueByName(
+          (await getBudgets(userId)).filter(
+            (item) => item.budgetType === "transaction",
+          ),
+          command.budgetName,
+        )
+      : null;
 
   if (!account && !newAccount) {
     return {
@@ -594,6 +607,11 @@ async function prepareTransactionInput(
       error: "Nama akun tujuan tidak terbaca dengan jelas. Sebutkan akun tujuan yang ingin digunakan.",
     } as const;
   }
+  if (command.budgetName && !budget) {
+    return {
+      error: "Budget transaksi tidak ditemukan atau ambigu. Sebutkan nama budget transaksi yang tersedia.",
+    } as const;
+  }
   if (
     (command.type === "income" || command.type === "expense") &&
     !category
@@ -609,6 +627,7 @@ async function prepareTransactionInput(
     accountId: account?.id ?? newAccount?.id,
     destinationAccountId: destinationAccount?.id ?? newDestinationAccount?.id,
     categoryId: category?.id,
+    budgetId: budget?.id,
     adjustmentDirection: command.adjustmentDirection,
     description: command.description,
     occurredAt: command.occurredAt ?? fallbackDate,
@@ -627,6 +646,7 @@ async function prepareTransactionInput(
     accountId: parsed.data.accountId,
     destinationAccountId: parsed.data.destinationAccountId || undefined,
     categoryId: parsed.data.categoryId || undefined,
+    budgetId: parsed.data.budgetId || undefined,
     adjustmentDirection:
       parsed.data.adjustmentDirection === ""
         ? undefined
@@ -676,6 +696,7 @@ async function prepareTransactionInput(
       newDestinationAccount?.name ??
       command.destinationAccountName,
     categoryName: category?.name,
+    budgetName: budget?.name,
     adjustmentDirection: input.adjustmentDirection,
     description: input.description,
     occurredAt: parsed.data.occurredAt,
@@ -770,7 +791,10 @@ async function handleTransactionUpdate(
 
   const prepared = await prepareTransactionInput(
     userId,
-    command,
+    {
+      ...command,
+      budgetName: command.budgetName ?? resolved.match.budgetName ?? undefined,
+    },
     resolved.before.occurredAt,
     "",
   );
@@ -1242,6 +1266,7 @@ async function resolveBudgetReference(
     } as const;
   }
   const before: WhatsAppBudgetPreview = {
+    budgetType: match.budgetType,
     categoryId: match.categoryId,
     categoryName: match.categoryName,
     name: match.name,
@@ -1266,15 +1291,19 @@ async function prepareBudgetInput(
   const categories = (await getCategories(userId)).filter(
     (category) => category.type === "expense",
   );
-  const category = findUniqueByName(categories, command.categoryName);
-  if (!category) {
+  const category =
+    command.budgetType === "category" && command.categoryName
+      ? findUniqueByName(categories, command.categoryName)
+      : null;
+  if (command.budgetType === "category" && !category) {
     return {
       error: "Kategori pengeluaran tidak ditemukan atau ambigu. Sebutkan kategori yang tersedia di Monetra.",
     } as const;
   }
 
   const parsed = budgetSchema.safeParse({
-    categoryId: category.id,
+    budgetType: command.budgetType,
+    categoryId: category?.id ?? "",
     name: command.name,
     amount: command.amount,
     currency: command.currency,
@@ -1290,7 +1319,7 @@ async function prepareBudgetInput(
   const input: BudgetInput = parsed.data;
   const preview: WhatsAppBudgetPreview = {
     ...input,
-    categoryName: category.name,
+    categoryName: category?.name,
   };
   return { input, preview } as const;
 }
@@ -1303,7 +1332,7 @@ async function handleBudgetList(userId: string) {
 
   const lines = budgets.slice(0, 15).map((budget) => {
     const reference = budget.id.slice(0, 8).toUpperCase();
-    return `#${reference} ${budget.name} · ${budget.categoryName} · ${formatMoney(budget.used, budget.currency)} / ${formatMoney(budget.amount, budget.currency)} · sisa ${formatMoney(budget.remaining, budget.currency)} · ${budget.status} · ${budget.periodStart}–${budget.periodEnd}`;
+    return `#${reference} ${budget.name} · ${budget.categoryName ?? "Budget transaksi"} · ${formatMoney(budget.used, budget.currency)} / ${formatMoney(budget.amount, budget.currency)} · sisa ${formatMoney(budget.remaining, budget.currency)} · ${budget.status} · ${budget.periodStart}–${budget.periodEnd}`;
   });
   return `Budget:\n${lines.join("\n")}${budgets.length > 15 ? "\n...dan budget lainnya." : ""}`;
 }

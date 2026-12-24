@@ -64,6 +64,13 @@
       "when": 1798110673819,
       "tag": "0008_needy_meteorite",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798116161823,
+      "tag": "0009_spotty_maestro",
+      "breakpoints": true
     }
   ]
 }

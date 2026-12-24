@@ -41,11 +41,21 @@ type CategoryOption = {
   type: string;
 };
 
+type BudgetOption = {
+  id: string;
+  name: string;
+  budgetType: "category" | "transaction";
+  currency: string;
+  periodStart: string;
+  periodEnd: string;
+};
+
 const initialState: FinanceActionState = { message: "", success: false };
 
 export function TransactionForm({
   accounts,
   categories,
+  budgets,
   transaction,
   rightSlot,
   deleteSlot,
@@ -54,6 +64,7 @@ export function TransactionForm({
 }: {
   accounts: AccountOption[];
   categories: CategoryOption[];
+  budgets: BudgetOption[];
   transaction?: {
     id: string;
     type: string;
@@ -61,6 +72,7 @@ export function TransactionForm({
     accountId: string;
     destinationAccountId: string | null;
     categoryId: string | null;
+    budgetId?: string | null;
     adjustmentDirection: string | null;
     description: string | null;
     occurredAt: Date;
@@ -75,6 +87,12 @@ export function TransactionForm({
     : createTransactionAction;
   const [state, formAction, pending] = useActionState(action, initialState);
   const [type, setType] = useState(transaction?.type ?? "expense");
+  const [accountId, setAccountId] = useState(transaction?.accountId ?? "");
+  const [occurredAt, setOccurredAt] = useState(
+    transaction?.occurredAt.toISOString().slice(0, 10) ??
+      new Date().toISOString().slice(0, 10),
+  );
+  const [budgetId, setBudgetId] = useState(transaction?.budgetId ?? "");
   const [dropzoneResetKey, setDropzoneResetKey] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
   const formId = useId();
@@ -83,6 +101,14 @@ export function TransactionForm({
   const availableCategories = useMemo(
     () => categories.filter((category) => category.type === type),
     [categories, type],
+  );
+  const selectedAccount = accounts.find((account) => account.id === accountId);
+  const availableBudgets = budgets.filter(
+    (budget) =>
+      budget.budgetType === "transaction" &&
+      budget.currency === selectedAccount?.currency &&
+      budget.periodStart <= occurredAt &&
+      budget.periodEnd >= occurredAt,
   );
 
   useEffect(() => {
@@ -146,6 +172,7 @@ export function TransactionForm({
               defaultValue={transaction?.accountId ?? ""}
               id="tx-account-select"
               name="accountId"
+              onValueChange={setAccountId}
               options={accounts.map((account) => ({
                 value: account.id,
                 label: `${account.name} · ${account.currency}`,
@@ -167,6 +194,36 @@ export function TransactionForm({
                 }))}
                 placeholder="Select destination"
               />
+            </div>
+          ) : null}
+
+          {type === "expense" ? (
+            <div className="space-y-2">
+              <Label htmlFor="tx-budget-select">Transaction budget</Label>
+              {transaction?.budgetId &&
+              !budgets.some((budget) => budget.id === transaction.budgetId) ? (
+                <Input
+                  name="budgetId"
+                  type="hidden"
+                  value={transaction.budgetId}
+                />
+              ) : (
+                <CustomSelect
+                  id="tx-budget-select"
+                  name="budgetId"
+                  onValueChange={setBudgetId}
+                  options={availableBudgets.map((budget) => ({
+                    value: budget.id,
+                    label: `${budget.name} · ${budget.currency}`,
+                  }))}
+                  placeholder="No transaction budget"
+                  value={
+                    availableBudgets.some((budget) => budget.id === budgetId)
+                      ? budgetId
+                      : ""
+                  }
+                />
+              )}
             </div>
           ) : null}
 
@@ -205,12 +262,13 @@ export function TransactionForm({
           <div className="space-y-2">
             <Label htmlFor="tx-date-picker">Date</Label>
             <DatePicker
-              defaultValue={
-                transaction?.occurredAt.toISOString().slice(0, 10) ??
-                new Date().toISOString().slice(0, 10)
-              }
+              onChange={(value) => {
+                setOccurredAt(value);
+                setBudgetId("");
+              }}
               id="tx-date-picker"
               name="occurredAt"
+              value={occurredAt}
             />
           </div>
 

@@ -148,7 +148,8 @@ export function BudgetsView({
                       <div className="min-w-0">
                         <h3 className="truncate font-semibold">{budget.name}</h3>
                         <p className="mt-1 text-sm text-muted-foreground">
-                          {budget.categoryName} · {budget.currency}
+                          {budget.categoryName ?? "Transaction-specific"} ·{" "}
+                          {budget.currency}
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
