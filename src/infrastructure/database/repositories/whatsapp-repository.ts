@@ -46,14 +46,15 @@ export type WhatsAppUserProfile = {
 export async function getWhatsAppUserProfile(userId: string) {
   const result = await db.execute<WhatsAppUserProfile>(sql`
     SELECT
-      "user".name AS "authName",
-      "user".image AS "avatarUrl",
-      user_profiles.display_name AS "displayName",
-      user_profiles.default_currency AS "defaultCurrency",
-      user_profiles.timezone AS "timezone"
-    FROM "user"
-    LEFT JOIN user_profiles ON user_profiles.user_id = "user".id
-    WHERE "user".id = ${userId}
+      auth_user.name AS "authName",
+      auth_user.image AS "avatarUrl",
+      profile.display_name AS "displayName",
+      profile.default_currency AS "defaultCurrency",
+      profile.timezone AS "timezone"
+    FROM neon_auth."user" AS auth_user
+    LEFT JOIN public.user_profiles AS profile
+      ON profile.user_id = auth_user.id::text
+    WHERE auth_user.id::text = ${userId}
     LIMIT 1
   `);
 
