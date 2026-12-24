@@ -76,11 +76,11 @@ export function formatWhatsAppTransactionList(
       transaction.description && transaction.description.length > 80
         ? `${transaction.description.slice(0, 77)}...`
         : transaction.description;
-    return `#${transaction.reference.toUpperCase()} ${transaction.date} · ${getTransactionTypeLabel(transaction.type)} ${transaction.amount} · ${transaction.detail}${description ? ` · ${description}` : ""}${transaction.attachmentLabel ? ` · ${transaction.attachmentLabel}` : ""}`;
+    return `- #${transaction.reference.toUpperCase()} ${transaction.date} · ${getTransactionTypeLabel(transaction.type)} ${transaction.amount} · ${transaction.detail}${description ? ` · ${description}` : ""}${transaction.attachmentLabel ? ` · ${transaction.attachmentLabel}` : ""}`;
   });
   const remainingCount = Math.max(0, totalCount - displayedTransactions.length);
   if (remainingCount) {
-    lines.push(`...dan ${remainingCount} transaksi lainnya.`);
+    lines.push(`- ...dan ${remainingCount} transaksi lainnya.`);
   }
 
   return [title, ...lines].join("\n");
@@ -107,13 +107,13 @@ export function formatWhatsAppAccountData(accounts: AccountBalance[]) {
     ? [
         "Saldo total:",
         ...totalsByCurrency.map(
-          (total) => `• ${total.currency}: ${total.balance}`,
+          (total) => `- ${total.currency}: ${total.balance}`,
         ),
         "",
         "Rincian akun:",
         ...formattedAccounts.map(
           (account) =>
-            `• ${account.name} (${account.type}, ${account.currency}): ${account.balance}`,
+            `- ${account.name} (${account.type}, ${account.currency}): ${account.balance}`,
         ),
       ].join("\n")
     : "Belum ada akun aktif.";

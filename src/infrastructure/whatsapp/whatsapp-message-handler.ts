@@ -232,7 +232,7 @@ function transactionTypeLabel(type: string) {
 function formatTransactionDetails(transaction: WhatsAppTransactionPreview) {
   const accountLabel =
     transaction.type === "transfer"
-      ? `Akun: ${transaction.accountName} → ${transaction.destinationAccountName ?? "?"}`
+      ? `Akun: ${transaction.accountName} -> ${transaction.destinationAccountName ?? "?"}`
       : `Akun: ${transaction.accountName}`;
   return [
     `${transactionTypeLabel(transaction.type)}: ${formatMoney(transaction.amount, transaction.currency)}`,
@@ -1171,7 +1171,7 @@ async function handleTransactionList(
   const lines = displayedTransactions.map((transaction) => {
     const detail =
       transaction.type === "transfer"
-        ? `${transaction.accountName} → ${transaction.destinationAccountName ?? "?"}`
+        ? `${transaction.accountName} -> ${transaction.destinationAccountName ?? "?"}`
         : [transaction.categoryName, transaction.accountName]
             .filter(Boolean)
             .join(" · ");
@@ -1518,8 +1518,8 @@ async function handleLinkedCommand(
     return accounts.length
       ? `Akun aktif:\n${accounts
           .slice(0, 25)
-          .map((account) => `• ${account.name} (${account.currency})`)
-          .join("\n")}${accounts.length > 25 ? "\n...dan akun lainnya." : ""}`
+          .map((account) => `- ${account.name} (${account.currency})`)
+          .join("\n")}${accounts.length > 25 ? "\n- ...dan akun lainnya." : ""}`
       : "Belum ada akun aktif. Tambahkan akun di Monetra terlebih dahulu.";
   }
 
@@ -1531,8 +1531,8 @@ async function handleLinkedCommand(
     return matching.length
       ? `Kategori ${command.type === "income" ? "pemasukan" : "pengeluaran"}:\n${matching
           .slice(0, 40)
-          .map((category) => `• ${category.name}`)
-          .join("\n")}${matching.length > 40 ? "\n...dan kategori lainnya." : ""}`
+          .map((category) => `- ${category.name}`)
+          .join("\n")}${matching.length > 40 ? "\n- ...dan kategori lainnya." : ""}`
       : "Belum ada kategori yang sesuai.";
   }
 

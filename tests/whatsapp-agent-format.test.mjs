@@ -41,8 +41,8 @@ test("formats account balances and totals with the shared money formatter", () =
     { currency: "IDR", balance: "Rp 867,500" },
   ]);
   assert.equal(result.accounts[0]?.balance, "Rp 50,000");
-  assert.match(result.reply, /Saldo total:\n• IDR: Rp 867,500/);
-  assert.match(result.reply, /Cash \(cash, IDR\): Rp 50,000/);
+  assert.match(result.reply, /Saldo total:\n- IDR: Rp 867,500/);
+  assert.match(result.reply, /- Cash \(cash, IDR\): Rp 50,000/);
 });
 
 test("sums decimal and negative balances exactly without converting formatted values", () => {
@@ -64,9 +64,9 @@ test("uses Monetra's formatted read summary instead of raw model tool JSON", () 
   assert.equal(
     selectWhatsAppReadReply(
       '{"accounts":[{"name":"Cash","balance":"Rp 100,000"}]}',
-      ["Saldo total:\n• IDR: Rp 100,000\n\nRincian akun:\n• Cash (cash, IDR): Rp 100,000"],
+      ["Saldo total:\n- IDR: Rp 100,000\n\nRincian akun:\n- Cash (cash, IDR): Rp 100,000"],
     ),
-    "Saldo total:\n• IDR: Rp 100,000\n\nRincian akun:\n• Cash (cash, IDR): Rp 100,000",
+    "Saldo total:\n- IDR: Rp 100,000\n\nRincian akun:\n- Cash (cash, IDR): Rp 100,000",
   );
   assert.equal(selectWhatsAppReadReply("Halo!", []), "Halo!");
 });
@@ -90,6 +90,8 @@ test("displays at most ten transactions and reports the exact remainder", () => 
     10,
   );
   assert.equal(exactlyTen.split("\n").length, 11);
+  assert.match(exactlyTen.split("\n")[1], /^- #REF0 /);
+  assert.doesNotMatch(exactlyTen, /•|→/);
   assert.doesNotMatch(exactlyTen, /transaksi lainnya/);
 
   const eleven = formatWhatsAppTransactionList(
@@ -98,12 +100,29 @@ test("displays at most ten transactions and reports the exact remainder", () => 
     11,
   );
   assert.equal(eleven.split("\n").length, 12);
-  assert.match(eleven, /\.\.\.dan 1 transaksi lainnya\.$/);
+  assert.match(eleven, /- \.\.\.dan 1 transaksi lainnya\.$/);
 
   const thousand = formatWhatsAppTransactionList(
     "Transaksi:",
     tenTransactions,
     1000,
   );
-  assert.match(thousand, /\.\.\.dan 990 transaksi lainnya\.$/);
+  assert.match(thousand, /- \.\.\.dan 990 transaksi lainnya\.$/);
+});
+
+test("formats transfers with an ASCII arrow", () => {
+  const result = formatWhatsAppTransactionList(
+    "Transaksi:",
+    [
+      {
+        ...transaction(1),
+        type: "transfer",
+        detail: "Dana -> Cash",
+      },
+    ],
+    1,
+  );
+
+  assert.match(result, /^Transaksi:\n- #REF1 .* Dana -> Cash$/);
+  assert.doesNotMatch(result, /→|➡️/);
 });
