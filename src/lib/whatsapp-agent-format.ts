@@ -19,6 +19,17 @@ export type WhatsAppTransactionListItem = {
 
 const TRANSACTION_LIST_LIMIT = 10;
 
+export function findWhatsAppAccountNameMatches<T extends { name: string }>(
+  accounts: T[],
+  requestedName: string,
+) {
+  const normalizedName = requestedName.trim().toLocaleLowerCase("id-ID");
+  return accounts.filter(
+    (account) =>
+      account.name.trim().toLocaleLowerCase("id-ID") === normalizedName,
+  );
+}
+
 function addMoney(left: string, right: string) {
   const toScaled = (value: string) => {
     const negative = value.startsWith("-");

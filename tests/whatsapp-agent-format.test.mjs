@@ -1,10 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  findWhatsAppAccountNameMatches,
   formatWhatsAppAccountData,
   formatWhatsAppTransactionList,
   selectWhatsAppReadReply,
 } from "../src/lib/whatsapp-agent-format.ts";
+
+test("matches only the requested account name without case sensitivity", () => {
+  const accounts = [
+    { id: "dana-1", name: "Dana" },
+    { id: "cash", name: "Cash" },
+    { id: "dana-2", name: "Dana Wallet" },
+  ];
+
+  assert.deepEqual(findWhatsAppAccountNameMatches(accounts, " dana "), [
+    { id: "dana-1", name: "Dana" },
+  ]);
+  assert.deepEqual(findWhatsAppAccountNameMatches(accounts, "unknown"), []);
+});
 
 function transaction(index) {
   return {
