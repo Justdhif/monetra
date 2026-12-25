@@ -13,6 +13,7 @@ import {
 import Link from "next/link";
 import { unstable_rethrow, useRouter } from "next/navigation";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   archiveAccountAction,
   getAccountDetailAction,
@@ -76,6 +77,25 @@ const typeOptions = [
   { value: "savings", label: "Savings" },
   { value: "other", label: "Other" },
 ];
+
+function accountNameTransitionStyle(accountId: string) {
+  return { viewTransitionName: `account-name-${accountId}` };
+}
+
+function transitionMobileDetail(update: () => void) {
+  const startViewTransition = document.startViewTransition;
+
+  if (
+    window.matchMedia("(min-width: 64rem)").matches ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    typeof startViewTransition !== "function"
+  ) {
+    update();
+    return;
+  }
+
+  startViewTransition.call(document, () => flushSync(update));
+}
 
 function AccountFilterOptions({
   groupId,
@@ -201,14 +221,17 @@ function AccountDetailPanel({
             <ArrowLeft aria-hidden="true" className="size-5" />
           </Link>
         )}
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-elevated text-primary">
-          <AccountTypeIcon type={account.account.type} />
-        </span>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-base font-semibold lg:hidden">
+          <h1
+            className="truncate text-base font-semibold lg:hidden"
+            style={accountNameTransitionStyle(account.account.id)}
+          >
             {account.account.name}
           </h1>
-          <h2 className="hidden truncate text-base font-semibold lg:block">
+          <h2
+            className="hidden truncate text-base font-semibold lg:block"
+            style={accountNameTransitionStyle(account.account.id)}
+          >
             {account.account.name}
           </h2>
           <p className="truncate text-xs text-muted-foreground">
@@ -268,12 +291,14 @@ function AccountDetailPanel({
 }
 
 function AccountDetailLoadingOrError({
+  accountId,
   accountName,
   error,
   loading,
   onBack,
   onRetry,
 }: {
+  accountId?: string;
   accountName: string;
   error: string | null;
   loading: boolean;
@@ -303,10 +328,20 @@ function AccountDetailLoadingOrError({
           <ArrowLeft aria-hidden="true" className="size-5" />
         </Button>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-base font-semibold lg:hidden">
+          <h1
+            className="truncate text-base font-semibold lg:hidden"
+            style={
+              accountId ? accountNameTransitionStyle(accountId) : undefined
+            }
+          >
             {accountName}
           </h1>
-          <h2 className="hidden truncate text-base font-semibold lg:block">
+          <h2
+            className="hidden truncate text-base font-semibold lg:block"
+            style={
+              accountId ? accountNameTransitionStyle(accountId) : undefined
+            }
+          >
             {accountName}
           </h2>
           <p className="text-xs text-muted-foreground">Account details</p>
@@ -367,10 +402,17 @@ export function AccountsView({
   const loadMobileAccount = useCallback(
     async (accountId: string, clearAccount = true) => {
       const requestId = ++detailRequestRef.current;
-      setMobileSelectedAccountId(accountId);
-      setMobileDetailLoading(true);
-      setMobileDetailError(null);
-      if (clearAccount) setMobileSelectedAccount(null);
+      const updateSelection = () => {
+        setMobileSelectedAccountId(accountId);
+        setMobileDetailLoading(true);
+        setMobileDetailError(null);
+        if (clearAccount) setMobileSelectedAccount(null);
+      };
+      if (clearAccount) {
+        transitionMobileDetail(updateSelection);
+      } else {
+        updateSelection();
+      }
 
       try {
         const result = await getAccountDetailAction(accountId);
@@ -399,10 +441,12 @@ export function AccountsView({
   const closeMobileAccount = useCallback(() => {
     detailRequestRef.current += 1;
     const focusTarget = mobileFocusReturnRef.current;
-    setMobileSelectedAccountId(null);
-    setMobileSelectedAccount(null);
-    setMobileDetailLoading(false);
-    setMobileDetailError(null);
+    transitionMobileDetail(() => {
+      setMobileSelectedAccountId(null);
+      setMobileSelectedAccount(null);
+      setMobileDetailLoading(false);
+      setMobileDetailError(null);
+    });
     window.requestAnimationFrame(() => focusTarget?.focus());
   }, []);
   const filteredAccounts = useMemo(
@@ -611,7 +655,10 @@ export function AccountsView({
                                 <AccountTypeIcon type={account.type} />
                               </span>
                               <span className="min-w-0 flex-1">
-                                <span className="block truncate text-sm font-semibold text-foreground">
+                                <span
+                                  className="block truncate text-sm font-semibold text-foreground"
+                                  style={accountNameTransitionStyle(account.id)}
+                                >
                                   {account.name}
                                 </span>
                                 <span className="mt-1 block truncate text-xs text-muted-foreground">
@@ -667,6 +714,7 @@ export function AccountsView({
             />
           ) : (
             <AccountDetailLoadingOrError
+              accountId={mobileSelectedAccountId ?? undefined}
               accountName={
                 accounts.find(
                   (account) => account.id === mobileSelectedAccountId,
