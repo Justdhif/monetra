@@ -16,13 +16,8 @@ import {
   deleteBudget,
   deleteTransaction,
   FinanceInputError,
-  getAccountById,
-  getAccounts,
-  getAttachmentsForTransactions,
-  getBudgets,
+  getAccountDetailData,
   getTransactionAttachments,
-  getCategories,
-  getTransactionsForAccount,
   saveUserPreferences,
   restoreAccount,
   restoreCategory,
@@ -66,24 +61,6 @@ export interface WhatsAppActionState {
   expiresAt?: string;
 }
 
-export interface AccountDetailData {
-  account: NonNullable<Awaited<ReturnType<typeof getAccountById>>>;
-  transactions: NonNullable<
-    Awaited<ReturnType<typeof getTransactionsForAccount>>
-  >;
-  accounts: Awaited<ReturnType<typeof getAccounts>>;
-  budgets: Awaited<ReturnType<typeof getBudgets>>;
-  categories: Awaited<ReturnType<typeof getCategories>>;
-  attachmentsByTransaction: Record<
-    string,
-    Awaited<ReturnType<typeof getAttachmentsForTransactions>>
-  >;
-}
-
-export type AccountDetailActionResult =
-  | { success: true; data: AccountDetailData }
-  | { success: false; message: string };
-
 const initialState: FinanceActionState = { message: "", success: false };
 
 function readFormString(formData: FormData, key: string) {
@@ -93,6 +70,21 @@ function readFormString(formData: FormData, key: string) {
 
 function validationMessage(error: z.ZodError) {
   return error.issues[0]?.message ?? "Check the form and try again.";
+}
+
+export async function getAccountDetailAction(accountId: string) {
+  const parsedId = z.uuid().safeParse(accountId);
+  if (!parsedId.success) {
+    return { success: false as const, message: "Account not found." };
+  }
+
+  const user = await requireCurrentUser();
+  const data = await getAccountDetailData(user.id, parsedId.data);
+  if (!data) {
+    return { success: false as const, message: "Account not found." };
+  }
+
+  return { success: true as const, data };
 }
 
 export async function createAccountAction(
@@ -116,51 +108,6 @@ export async function createAccountAction(
   revalidatePath("/");
 
   return { message: "Account created.", success: true };
-}
-
-export async function getAccountDetailAction(
-  accountId: string,
-): Promise<AccountDetailActionResult> {
-  const parsedId = z.uuid().safeParse(accountId);
-  if (!parsedId.success) {
-    return { success: false, message: "Account not found." };
-  }
-
-  const user = await requireCurrentUser();
-  const [account, transactions, accounts, budgets, categories] = await Promise.all([
-    getAccountById(user.id, parsedId.data),
-    getTransactionsForAccount(user.id, parsedId.data),
-    getAccounts(user.id),
-    getBudgets(user.id),
-    getCategories(user.id),
-  ]);
-
-  if (!account || !transactions) {
-    return { success: false, message: "Account not found." };
-  }
-
-  const attachments = await getAttachmentsForTransactions(
-    user.id,
-    transactions.map((transaction) => transaction.id),
-  );
-  const attachmentsByTransaction: AccountDetailData["attachmentsByTransaction"] =
-    {};
-  for (const attachment of attachments) {
-    attachmentsByTransaction[attachment.transactionId] ??= [];
-    attachmentsByTransaction[attachment.transactionId].push(attachment);
-  }
-
-  return {
-    success: true,
-    data: {
-      account,
-      transactions,
-      accounts,
-      budgets,
-      categories,
-      attachmentsByTransaction,
-    },
-  };
 }
 
 export async function updateAccountAction(

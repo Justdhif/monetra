@@ -5,8 +5,10 @@ import {
   EyeOff,
   WalletCards,
 } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { AccountManagementSheet } from "@/components/custom-ui/financial/account-management-sheet";
+import { AccountModal } from "@/components/custom-ui/financial/account-modal";
 import { AccountTypeIcon } from "@/components/custom-ui/financial/account-type-icon";
 import { FinanceEmptyState } from "@/components/custom-ui/feedback/finance-empty-state";
 import { Button } from "@/components/ui/button";
@@ -54,13 +56,8 @@ export function BalanceVisibilityCard({
   defaultCurrency: string;
 }) {
   const [hidden, setHidden] = useState(false);
+  const router = useRouter();
   const displayAccounts = accounts.map((account) => ({
-    ...account,
-    formattedBalance: hidden
-      ? maskFormattedAmount(account.formattedBalance)
-      : account.formattedBalance,
-  }));
-  const displayManagementAccounts = managementAccounts.map((account) => ({
     ...account,
     formattedBalance: hidden
       ? maskFormattedAmount(account.formattedBalance)
@@ -139,37 +136,47 @@ export function BalanceVisibilityCard({
                   {accounts.length} active{" "}
                   {accounts.length === 1 ? "account" : "accounts"}
                 </p>
-                <AccountManagementSheet
-                  accounts={displayManagementAccounts}
-                  defaultCurrency={defaultCurrency}
-                  triggerClassName="h-auto min-h-0 p-0 text-xs font-medium text-primary hover:bg-transparent hover:underline"
-                  triggerLabel="Manage"
-                />
+                <Link
+                  aria-label="Manage accounts"
+                  className="rounded-sm text-xs font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  href="/accounts"
+                >
+                  Manage
+                </Link>
               </div>
               <ul className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:scroll-px-0 sm:px-0">
                 {displayAccounts.map((account) => (
                   <li className="min-w-49 shrink-0 snap-start" key={account.id}>
-                    <AccountManagementSheet
-                      accounts={displayManagementAccounts}
-                      defaultCurrency={defaultCurrency}
-                      initialAccountId={account.id}
-                      triggerClassName="h-auto min-h-0 w-full justify-start gap-3 whitespace-normal rounded-xl border border-border bg-surface px-3.5 py-3 text-left hover:bg-surface-hover active:translate-y-0"
-                      triggerContent={
-                        <>
-                          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-elevated text-primary">
-                            <AccountTypeIcon type={account.type} />
-                          </span>
-                          <span className="min-w-0 text-left">
-                            <span className="block truncate text-xs font-medium text-foreground">
-                              {account.name}
-                            </span>
-                            <span className="mt-0.5 block text-sm font-semibold tabular-nums text-foreground">
-                              {account.formattedBalance}
-                            </span>
-                          </span>
-                        </>
-                      }
-                    />
+                    <Link
+                      className="flex h-full w-full items-center gap-3 rounded-xl border border-border bg-surface px-3.5 py-3 transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      href={`/accounts/${account.id}`}
+                      onClick={(event) => {
+                        if (
+                          window.matchMedia("(min-width: 64rem)").matches ||
+                          event.button !== 0 ||
+                          event.metaKey ||
+                          event.ctrlKey ||
+                          event.shiftKey ||
+                          event.altKey
+                        ) {
+                          return;
+                        }
+                        event.preventDefault();
+                        router.push("/accounts");
+                      }}
+                    >
+                      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-elevated text-primary">
+                        <AccountTypeIcon type={account.type} />
+                      </span>
+                      <span className="min-w-0 text-left">
+                        <span className="block truncate text-xs font-medium text-foreground">
+                          {account.name}
+                        </span>
+                        <span className="mt-0.5 block text-sm font-semibold tabular-nums text-foreground">
+                          {account.formattedBalance}
+                        </span>
+                      </span>
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -187,20 +194,26 @@ export function BalanceVisibilityCard({
           icon={WalletCards}
           title={managementAccounts.length ? "No active accounts" : "No accounts yet"}
         >
-          <AccountManagementSheet
-            accounts={displayManagementAccounts}
-            defaultCurrency={defaultCurrency}
-            triggerClassName="min-h-11 gap-2 rounded-xl px-4"
-            triggerContent={
-              <>
-                <WalletCards aria-hidden="true" className="size-4" />
-                {managementAccounts.length
-                  ? "Manage accounts"
-                  : "Create an account"}
-              </>
-            }
-            triggerVariant="default"
-          />
+          {managementAccounts.length ? (
+            <Link
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              href="/accounts"
+            >
+              <WalletCards aria-hidden="true" className="size-4" />
+              Manage accounts
+            </Link>
+          ) : (
+            <AccountModal
+              defaultCurrency={defaultCurrency}
+              triggerClassName="min-h-11 gap-2 rounded-xl px-4"
+              triggerContent={
+                <>
+                  <WalletCards aria-hidden="true" className="size-4" />
+                  Create an account
+                </>
+              }
+            />
+          )}
         </FinanceEmptyState>
       )}
 

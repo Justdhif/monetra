@@ -1838,6 +1838,45 @@ export async function getAttachmentsForTransactions(
     );
 }
 
+export async function getAccountDetailData(userId: string, accountId: string) {
+  const [account, transactionsForAccount, accounts, budgets, categories] =
+    await Promise.all([
+      getAccountById(userId, accountId),
+      getTransactionsForAccount(userId, accountId),
+      getAccounts(userId),
+      getBudgets(userId),
+      getCategories(userId),
+    ]);
+
+  if (!account || !transactionsForAccount) return null;
+
+  const attachments = await getAttachmentsForTransactions(
+    userId,
+    transactionsForAccount.map((transaction) => transaction.id),
+  );
+  const attachmentsByTransaction: Record<
+    string,
+    typeof attachments
+  > = {};
+  for (const attachment of attachments) {
+    attachmentsByTransaction[attachment.transactionId] ??= [];
+    attachmentsByTransaction[attachment.transactionId].push(attachment);
+  }
+
+  return {
+    account,
+    transactions: transactionsForAccount,
+    accounts,
+    budgets,
+    categories,
+    attachmentsByTransaction,
+  };
+}
+
+export type AccountDetailData = NonNullable<
+  Awaited<ReturnType<typeof getAccountDetailData>>
+>;
+
 export async function getTransactionAttachments(
   userId: string,
   transactionId: string,
