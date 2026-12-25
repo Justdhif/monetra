@@ -1,6 +1,7 @@
-import { Filter, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import Link from "next/link";
 import { CustomSelect } from "@/components/custom-ui/financial/custom-select";
+import { MobileFilterSheet } from "@/components/custom-ui/financial/mobile-filter-sheet";
 import {
   Accordion,
   AccordionContent,
@@ -10,12 +11,6 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { getCategories } from "@/infrastructure/database/repositories/finance-repository";
 
@@ -222,79 +217,79 @@ export function MobileBudgetControls({
         </div>
       </form>
 
-      <Popover>
-        <PopoverTrigger
-          render={
+      <MobileFilterSheet
+        footer={
+          <div className="flex flex-col gap-2">
             <Button
-              aria-label="Open budget filters"
-              size="icon-lg"
-              type="button"
-              variant="outline"
-            />
-          }
-        >
-          <Filter aria-hidden="true" />
-        </PopoverTrigger>
-        <PopoverContent align="end" className="max-h-96 w-72 overflow-y-auto">
-          <PopoverTitle>Filters</PopoverTitle>
-          <form action="/budgets" className="space-y-4" method="get">
-            <Input name="start" type="hidden" value={selectedStartDate} />
-            <Input name="end" type="hidden" value={selectedEndDate} />
-            <Input name="q" type="hidden" value={query} />
-            <Accordion
-              className="divide-y divide-border"
-              keepMounted
-              multiple
+              className="min-h-11 w-full"
+              form="mobile-budget-filters"
+              type="submit"
             >
-              <AccordionItem value="category">
-                <AccordionTrigger>Category</AccordionTrigger>
-                <AccordionContent>
-                  <FilterRadios
-                    groupId="mobile-budget-category"
-                    label="Category"
-                    name="category"
-                    options={getCategoryOptions(categories)}
-                    value={categoryId || "all"}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-              <AccordionItem value="status">
-                <AccordionTrigger>Status</AccordionTrigger>
-                <AccordionContent>
-                  <FilterRadios
-                    groupId="mobile-budget-status"
-                    label="Status"
-                    name="status"
-                    options={statusOptions}
-                    value={status || "all"}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-              <AccordionItem value="sort">
-                <AccordionTrigger>Sort</AccordionTrigger>
-                <AccordionContent>
-                  <FilterRadios
-                    groupId="mobile-budget-sort"
-                    label="Sort"
-                    name="sort"
-                    options={sortOptions}
-                    value={sort}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
-            <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-              <Link
-                className={buttonVariants({ variant: "ghost" })}
-                href={getClearHref({ selectedEndDate, selectedStartDate })}
-              >
-                Clear
-              </Link>
-              <Button type="submit">Apply filters</Button>
-            </div>
-          </form>
-        </PopoverContent>
-      </Popover>
+              Apply filters
+            </Button>
+            <Link
+              className={buttonVariants({
+                className: "min-h-11 w-full",
+                variant: "ghost",
+              })}
+              href={getClearHref({ selectedEndDate, selectedStartDate })}
+            >
+              Clear filters
+            </Link>
+          </div>
+        }
+        title="Filters"
+        triggerLabel="Open budget filters"
+      >
+        <form
+          action="/budgets"
+          className="space-y-4"
+          id="mobile-budget-filters"
+          method="get"
+        >
+          <Input name="start" type="hidden" value={selectedStartDate} />
+          <Input name="end" type="hidden" value={selectedEndDate} />
+          <Input name="q" type="hidden" value={query} />
+          <Accordion className="divide-y divide-border" keepMounted multiple>
+            <AccordionItem value="category">
+              <AccordionTrigger>Category</AccordionTrigger>
+              <AccordionContent>
+                <FilterRadios
+                  groupId="mobile-budget-category"
+                  label="Category"
+                  name="category"
+                  options={getCategoryOptions(categories)}
+                  value={categoryId || "all"}
+                />
+              </AccordionContent>
+            </AccordionItem>
+            <AccordionItem value="status">
+              <AccordionTrigger>Status</AccordionTrigger>
+              <AccordionContent>
+                <FilterRadios
+                  groupId="mobile-budget-status"
+                  label="Status"
+                  name="status"
+                  options={statusOptions}
+                  value={status || "all"}
+                />
+              </AccordionContent>
+            </AccordionItem>
+            <AccordionItem value="sort">
+              <AccordionTrigger>Sort</AccordionTrigger>
+              <AccordionContent>
+                <FilterRadios
+                  groupId="mobile-budget-sort"
+                  label="Sort"
+                  name="sort"
+                  options={sortOptions}
+                  value={sort}
+                />
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
+        </form>
+      </MobileFilterSheet>
     </div>
   );
 }

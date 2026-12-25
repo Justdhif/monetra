@@ -22,6 +22,7 @@ import {
 import { AccountDetailContent } from "@/components/custom-ui/financial/account-detail-content";
 import { AccountModal } from "@/components/custom-ui/financial/account-modal";
 import { AccountTypeIcon } from "@/components/custom-ui/financial/account-type-icon";
+import { MobileFilterSheet } from "@/components/custom-ui/financial/mobile-filter-sheet";
 import { MobilePageHeaderPortal } from "@/components/custom-ui/app-shell/mobile-page-header-portal";
 import { FinanceActionForm } from "@/components/custom-ui/feedback/finance-action-form";
 import { FinanceEmptyState } from "@/components/custom-ui/feedback/finance-empty-state";
@@ -531,70 +532,129 @@ export function AccountsView({
                 value={query}
               />
             </div>
-            <Popover>
-              <PopoverTrigger
-                render={
+            <div className="lg:hidden">
+              <MobileFilterSheet
+                footer={
                   <Button
-                    aria-label="Open account filters"
-                    className="size-11"
-                    size="icon-lg"
-                    title="Filter accounts"
+                    className="min-h-11 w-full"
+                    onClick={() => {
+                      setStatus("all");
+                      setType("all");
+                    }}
                     type="button"
-                    variant={
-                      status !== "all" || type !== "all"
-                        ? "secondary"
-                        : "outline"
-                    }
-                  />
+                    variant="ghost"
+                  >
+                    Clear filters
+                  </Button>
+                }
+                title="Filter accounts"
+                triggerLabel="Open account filters"
+                triggerVariant={
+                  status !== "all" || type !== "all"
+                    ? "secondary"
+                    : "outline"
                 }
               >
-                <Filter aria-hidden="true" />
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-72">
-                <PopoverTitle>Filter accounts</PopoverTitle>
-                <AccountFilterOptions
-                  groupId="account-status"
-                  label="Status"
-                  onChange={(value) =>
-                    setStatus(
-                      value === "active" || value === "archived"
-                        ? value
-                        : "all",
-                    )
+                <div className="space-y-5">
+                  <AccountFilterOptions
+                    groupId="mobile-account-status"
+                    label="Status"
+                    onChange={(value) =>
+                      setStatus(
+                        value === "active" || value === "archived"
+                          ? value
+                          : "all",
+                      )
+                    }
+                    options={statusOptions}
+                    value={status}
+                  />
+                  <AccountFilterOptions
+                    groupId="mobile-account-type"
+                    label="Account type"
+                    onChange={(value) => {
+                      setType(
+                        value === "bank" ||
+                          value === "cash" ||
+                          value === "ewallet" ||
+                          value === "savings" ||
+                          value === "other"
+                          ? value
+                          : "all",
+                      );
+                    }}
+                    options={typeOptions}
+                    value={type}
+                  />
+                </div>
+              </MobileFilterSheet>
+            </div>
+            <div className="hidden lg:block">
+              <Popover>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      aria-label="Open account filters"
+                      className="size-11"
+                      size="icon-lg"
+                      title="Filter accounts"
+                      type="button"
+                      variant={
+                        status !== "all" || type !== "all"
+                          ? "secondary"
+                          : "outline"
+                      }
+                    />
                   }
-                  options={statusOptions}
-                  value={status}
-                />
-                <AccountFilterOptions
-                  groupId="account-type"
-                  label="Account type"
-                  onChange={(value) => {
-                    setType(
-                      value === "bank" ||
-                        value === "cash" ||
-                        value === "ewallet" ||
-                        value === "savings" ||
-                        value === "other"
-                        ? value
-                        : "all",
-                    );
-                  }}
-                  options={typeOptions}
-                  value={type}
-                />
-                <Button
-                  className="w-full"
-                  onClick={() => {
-                    setStatus("all");
-                    setType("all");
-                  }}
-                  type="button"
-                  variant="ghost"
                 >
-                  Clear filters
-                </Button>
-              </PopoverContent>
-            </Popover>
+                  <Filter aria-hidden="true" />
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-72">
+                  <PopoverTitle>Filter accounts</PopoverTitle>
+                  <AccountFilterOptions
+                    groupId="account-status"
+                    label="Status"
+                    onChange={(value) =>
+                      setStatus(
+                        value === "active" || value === "archived"
+                          ? value
+                          : "all",
+                      )
+                    }
+                    options={statusOptions}
+                    value={status}
+                  />
+                  <AccountFilterOptions
+                    groupId="account-type"
+                    label="Account type"
+                    onChange={(value) => {
+                      setType(
+                        value === "bank" ||
+                          value === "cash" ||
+                          value === "ewallet" ||
+                          value === "savings" ||
+                          value === "other"
+                          ? value
+                          : "all",
+                      );
+                    }}
+                    options={typeOptions}
+                    value={type}
+                  />
+                  <Button
+                    className="w-full"
+                    onClick={() => {
+                      setStatus("all");
+                      setType("all");
+                    }}
+                    type="button"
+                    variant="ghost"
+                  >
+                    Clear filters
+                  </Button>
+                </PopoverContent>
+              </Popover>
+            </div>
           </div>
 
           {filteredAccounts.length ? (

@@ -1,6 +1,7 @@
-import { Download, Filter, Search } from "lucide-react";
+import { Download, Search } from "lucide-react";
 import Link from "next/link";
 import { CustomSelect } from "@/components/custom-ui/financial/custom-select";
+import { MobileFilterSheet } from "@/components/custom-ui/financial/mobile-filter-sheet";
 import {
   Accordion,
   AccordionContent,
@@ -10,12 +11,6 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import {
   RadioGroup,
   RadioGroupItem,
@@ -302,90 +297,90 @@ export function MobileTransactionControls({
         <Download aria-hidden="true" />
       </Link>
 
-      <Popover>
-        <PopoverTrigger
-          render={
+      <MobileFilterSheet
+        footer={
+          <div className="flex flex-col gap-2">
             <Button
-              aria-label="Open transaction filters"
-              size="icon-lg"
-              type="button"
-              variant="outline"
-            />
-          }
-        >
-          <Filter aria-hidden="true" />
-        </PopoverTrigger>
-        <PopoverContent align="end" className="max-h-96 w-72 overflow-y-auto">
-          <PopoverTitle>Filters</PopoverTitle>
-          <form action="/transactions" className="space-y-4" method="get">
-            <Input name="date" type="hidden" value={selectedDate} />
-            <Input name="q" type="hidden" value={query} />
-            <Accordion
-              className="divide-y divide-border"
-              keepMounted
-              multiple
+              className="min-h-11 w-full"
+              form="mobile-transaction-filters"
+              type="submit"
             >
-              <AccordionItem value="type">
-                <AccordionTrigger>Type</AccordionTrigger>
-                <AccordionContent>
-                  <FilterRadios
-                    groupId="mobile-transaction-type"
-                    label="Type"
-                    name="type"
-                    options={typeOptions}
-                    value={type || "all"}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-              <AccordionItem value="account">
-                <AccordionTrigger>Account</AccordionTrigger>
-                <AccordionContent>
-                  <FilterRadios
-                    groupId="mobile-transaction-account"
-                    label="Account"
-                    name="account"
-                    options={getAccountOptions(accounts)}
-                    value={accountId || "all"}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-              <AccordionItem value="category">
-                <AccordionTrigger>Category</AccordionTrigger>
-                <AccordionContent>
-                  <FilterRadios
-                    groupId="mobile-transaction-category"
-                    label="Category"
-                    name="category"
-                    options={getCategoryOptions(categories)}
-                    value={categoryId || "all"}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-              <AccordionItem value="sort">
-                <AccordionTrigger>Sort</AccordionTrigger>
-                <AccordionContent>
-                  <FilterRadios
-                    groupId="mobile-transaction-sort"
-                    label="Sort"
-                    name="sort"
-                    options={sortOptions}
-                    value={sort}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
-            <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-              <Link
-                className={buttonVariants({ variant: "ghost" })}
-                href={`/transactions?date=${selectedDate}`}
-              >
-                Clear
-              </Link>
-              <Button type="submit">Apply filters</Button>
-            </div>
-          </form>
-        </PopoverContent>
-      </Popover>
+              Apply filters
+            </Button>
+            <Link
+              className={buttonVariants({
+                className: "min-h-11 w-full",
+                variant: "ghost",
+              })}
+              href={`/transactions?date=${selectedDate}`}
+            >
+              Clear filters
+            </Link>
+          </div>
+        }
+        title="Filters"
+        triggerLabel="Open transaction filters"
+      >
+        <form
+          action="/transactions"
+          className="space-y-4"
+          id="mobile-transaction-filters"
+          method="get"
+        >
+          <Input name="date" type="hidden" value={selectedDate} />
+          <Input name="q" type="hidden" value={query} />
+          <Accordion className="divide-y divide-border" keepMounted multiple>
+            <AccordionItem value="type">
+              <AccordionTrigger>Type</AccordionTrigger>
+              <AccordionContent>
+                <FilterRadios
+                  groupId="mobile-transaction-type"
+                  label="Type"
+                  name="type"
+                  options={typeOptions}
+                  value={type || "all"}
+                />
+              </AccordionContent>
+            </AccordionItem>
+            <AccordionItem value="account">
+              <AccordionTrigger>Account</AccordionTrigger>
+              <AccordionContent>
+                <FilterRadios
+                  groupId="mobile-transaction-account"
+                  label="Account"
+                  name="account"
+                  options={getAccountOptions(accounts)}
+                  value={accountId || "all"}
+                />
+              </AccordionContent>
+            </AccordionItem>
+            <AccordionItem value="category">
+              <AccordionTrigger>Category</AccordionTrigger>
+              <AccordionContent>
+                <FilterRadios
+                  groupId="mobile-transaction-category"
+                  label="Category"
+                  name="category"
+                  options={getCategoryOptions(categories)}
+                  value={categoryId || "all"}
+                />
+              </AccordionContent>
+            </AccordionItem>
+            <AccordionItem value="sort">
+              <AccordionTrigger>Sort</AccordionTrigger>
+              <AccordionContent>
+                <FilterRadios
+                  groupId="mobile-transaction-sort"
+                  label="Sort"
+                  name="sort"
+                  options={sortOptions}
+                  value={sort}
+                />
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
+        </form>
+      </MobileFilterSheet>
     </div>
   );
 }
