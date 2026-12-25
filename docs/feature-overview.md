@@ -13,6 +13,7 @@ Monetra adalah aplikasi personal finance yang berfokus pada Balance First, cash 
 
 ### Accounts
 
+- Dedicated account page linked from the desktop sidebar and mobile bottom navigation
 - Bank, cash, e-wallet, dan jenis akun lainnya
 - Initial balance dan koreksi saldo
 - Pengarsipan akun

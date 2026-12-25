@@ -26,7 +26,7 @@ export default function AppLayout({
         <MobilePageHeaderProvider>
           <AppHeader />
           <div
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 lg:pb-0"
             id="main-content"
             tabIndex={-1}
           >

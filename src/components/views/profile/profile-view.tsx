@@ -6,7 +6,6 @@ import {
 import { CategoryForm } from "@/components/custom-ui/financial/category-form";
 import { FinanceActionForm } from "@/components/custom-ui/feedback/finance-action-form";
 import { FinanceEmptyState } from "@/components/custom-ui/feedback/finance-empty-state";
-import { MobilePageHeaderPortal } from "@/components/custom-ui/app-shell/mobile-page-header-portal";
 import { PreferencesForm } from "@/components/custom-ui/financial/preferences-form";
 import { WhatsAppConnectionCard } from "@/components/custom-ui/profile/whatsapp-connection-card";
 import { Button } from "@/components/ui/button";
@@ -34,12 +33,7 @@ export function ProfileView({
 }) {
   return (
     <main className="mx-auto w-full max-w-5xl px-4 pb-24 pt-4 sm:px-7 lg:px-10 lg:pb-10 lg:pt-10">
-      <MobilePageHeaderPortal
-        description="Manage your profile and preferences"
-        icon="profile"
-        title="Profile"
-      />
-      <header className="hidden lg:block">
+      <header>
         <p className="text-sm text-muted-foreground">
           Manage your profile and preferences
         </p>

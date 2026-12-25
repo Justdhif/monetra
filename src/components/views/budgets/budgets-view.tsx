@@ -91,25 +91,24 @@ export function BudgetsView({
             }
           />
         }
-        description="A gentle spending guide"
-        icon="budgets"
-        title="Budgets"
       />
-      <header className="hidden flex-col gap-4 lg:flex lg:flex-row lg:items-end lg:justify-between">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-sm text-muted-foreground">A gentle spending guide</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
             Budgets
           </h1>
         </div>
-        <BudgetModal
-          categories={expenseCategories}
-          currency={currency}
-          periodEnd={periodEnd}
-          periodStart={periodStart}
-          triggerClassName="min-h-10 w-full gap-2 sm:w-auto"
-          triggerLabel="Create budget"
-        />
+        <div className="hidden lg:block">
+          <BudgetModal
+            categories={expenseCategories}
+            currency={currency}
+            periodEnd={periodEnd}
+            periodStart={periodStart}
+            triggerClassName="min-h-10 w-full gap-2 sm:w-auto"
+            triggerLabel="Create budget"
+          />
+        </div>
       </header>
 
       <div className="mt-0 grid gap-8 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_20rem]">

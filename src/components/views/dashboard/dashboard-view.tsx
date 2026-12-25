@@ -14,6 +14,8 @@ import { CashFlowBarChart } from "@/components/custom-ui/financial/cash-flow-bar
 import { FinanceEmptyState } from "@/components/custom-ui/feedback/finance-empty-state";
 import { MetricSparkline } from "@/components/custom-ui/financial/metric-sparkline";
 import { TransactionListItem } from "@/components/custom-ui/financial/transaction-list-item";
+import { TransactionModal } from "@/components/custom-ui/financial/transaction-modal";
+import { MobilePageHeaderPortal } from "@/components/custom-ui/app-shell/mobile-page-header-portal";
 import type { AttachmentItem } from "@/components/custom-ui/financial/transaction-attachments";
 import type {
   getBudgets,
@@ -194,9 +196,34 @@ export function DashboardView({
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 pb-24 pt-4 sm:px-7 lg:px-10 lg:pb-10 lg:pt-10">
+      <MobilePageHeaderPortal
+        action={
+          <div className="flex items-center gap-2">
+            <Link
+              aria-label="View reports"
+              className="inline-flex size-10 items-center justify-center rounded-xl border border-border bg-surface text-foreground hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              href="/reports"
+            >
+              <FileBarChart2 aria-hidden="true" className="size-4" />
+            </Link>
+            <TransactionModal
+              accounts={data.accounts}
+              budgets={budgets}
+              categories={categories}
+              triggerClassName="size-10 min-h-10 rounded-xl p-0"
+              triggerContent={
+                <>
+                  <Plus aria-hidden="true" className="size-4" />
+                  <span className="sr-only">Add transaction</span>
+                </>
+              }
+            />
+          </div>
+        }
+      />
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="hidden items-center gap-2.5 lg:flex">
             <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
               {currentMonthLabel}
             </p>

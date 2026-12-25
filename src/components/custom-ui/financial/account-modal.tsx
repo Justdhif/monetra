@@ -3,6 +3,7 @@
 import { Pencil, Plus } from "lucide-react";
 import {
   type ComponentProps,
+  type ReactNode,
   useCallback,
   useState,
   useSyncExternalStore,
@@ -47,12 +48,14 @@ export function AccountModal({
   account,
   defaultCurrency,
   triggerClassName,
+  triggerContent,
   onOpenChange,
   onSuccess,
 }: {
   account?: Account;
   defaultCurrency: string;
   triggerClassName?: string;
+  triggerContent?: ReactNode;
   onOpenChange?: (open: boolean) => void;
   onSuccess?: () => void;
 }) {
@@ -90,12 +93,12 @@ export function AccountModal({
             />
           }
         >
-          {account ? (
+          {triggerContent ?? (account ? (
             <Pencil aria-hidden="true" className="size-4" />
           ) : (
             <Plus aria-hidden="true" className="size-4" />
-          )}
-          {actionLabel}
+          ))}
+          {triggerContent ? null : actionLabel}
         </DialogTrigger>
         <DialogContent
           className="z-[101] max-h-[90dvh] overflow-y-auto rounded-2xl border border-border bg-surface p-6 sm:max-w-xl"
@@ -125,12 +128,12 @@ export function AccountModal({
           />
         }
       >
-        {account ? (
+        {triggerContent ?? (account ? (
           <Pencil aria-hidden="true" className="size-4" />
         ) : (
           <Plus aria-hidden="true" className="size-4" />
-        )}
-        {actionLabel}
+        ))}
+        {triggerContent ? null : actionLabel}
       </SheetTrigger>
       <SheetContent
         className="z-[101] gap-0 bg-surface p-0"

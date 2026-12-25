@@ -89,11 +89,8 @@ export function TransactionsView({
             }
           />
         }
-        description="Every movement, traceable"
-        icon="transactions"
-        title="Transactions"
       />
-      <header className="hidden flex-wrap items-end justify-between gap-4 lg:flex">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-sm text-muted-foreground">
             Every movement, traceable
@@ -102,12 +99,14 @@ export function TransactionsView({
             Transactions
           </h1>
         </div>
-        <TransactionModal
-          accounts={accounts}
-          budgets={budgets}
-          categories={categories}
-          triggerClassName="min-h-11 gap-2 rounded-xl px-4 text-sm font-medium"
-        />
+        <div className="hidden lg:block">
+          <TransactionModal
+            accounts={accounts}
+            budgets={budgets}
+            categories={categories}
+            triggerClassName="min-h-11 gap-2 rounded-xl px-4 text-sm font-medium"
+          />
+        </div>
       </header>
 
       <div className="mt-0 grid gap-8 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_20rem]">

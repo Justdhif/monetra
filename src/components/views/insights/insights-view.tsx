@@ -101,23 +101,22 @@ export function InsightsView({
             <FileBarChart2 aria-hidden="true" className="size-4" />
           </Link>
         }
-        description="Understand your patterns"
-        icon="insights"
-        title="Insights"
       />
-      <header className="hidden flex-wrap items-end justify-between gap-4 lg:flex">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-sm text-muted-foreground">Understand your patterns</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
             Insights
           </h1>
         </div>
-        <Link
-          className="inline-flex min-h-10 items-center rounded-lg border border-border px-3 text-sm font-medium hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ring"
-          href={`/reports?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`}
-        >
-          View report and export
-        </Link>
+        <div className="hidden lg:block">
+          <Link
+            className="inline-flex min-h-10 items-center rounded-lg border border-border px-3 text-sm font-medium hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ring"
+            href={`/reports?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`}
+          >
+            View report and export
+          </Link>
+        </div>
       </header>
 
       <form className="mt-0 flex flex-wrap items-end gap-3 lg:mt-6" method="get">

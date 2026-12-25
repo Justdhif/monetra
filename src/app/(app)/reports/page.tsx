@@ -37,11 +37,8 @@ export default async function ReportsPage() {
             <Download aria-hidden="true" className="size-4" />
           </Link>
         }
-        description="A clear view of your activity"
-        icon="reports"
-        title="Monthly report"
       />
-      <header className="hidden lg:block">
+      <header>
         <p className="text-sm text-muted-foreground">A clear view of your activity</p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
           Monthly report
