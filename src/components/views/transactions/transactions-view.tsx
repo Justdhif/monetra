@@ -109,7 +109,7 @@ export function TransactionsView({
         </div>
       </header>
 
-      <div className="mt-0 grid gap-8 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="mt-6 grid gap-8 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0">
           <section
             aria-label="Select transaction date"

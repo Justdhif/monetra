@@ -17,7 +17,6 @@ import { authClient } from "@/infrastructure/auth/auth-client";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAppSignOut } from "@/components/custom-ui/app-shell/use-app-sign-out";
-import { UserAvatar } from "@/components/custom-ui/auth/user-avatar";
 import {
   MobilePageHeaderActionSlot,
 } from "@/components/custom-ui/app-shell/mobile-page-header-portal";
@@ -41,7 +40,7 @@ const mobileNavigationItems = [
     featured: true,
   },
   { href: "/budgets", label: "Budgets", icon: PiggyBank },
-  { href: "/insights", label: "Insights", icon: ChartNoAxesCombined },
+  { href: "/profile", label: "Profile", icon: UserRound },
 ];
 
 export function AppNavigationFallback() {
@@ -182,8 +181,6 @@ export function AppNavigation() {
 }
 
 export function AppHeader() {
-  const { data: session } = authClient.useSession();
-
   return (
     <header
       aria-label="Application header"
@@ -202,17 +199,12 @@ export function AppHeader() {
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <MobilePageHeaderActionSlot />
         <Link
-          aria-label="Open profile"
+          aria-label="Open insights"
           className="inline-flex size-10 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          href="/profile"
-          title="Profile"
+          href="/insights"
+          title="Insights"
         >
-          <UserAvatar
-            email={session?.user.email}
-            name={session?.user.name}
-            size={40}
-            src={session?.user.image}
-          />
+          <ChartNoAxesCombined aria-hidden="true" className="size-5" />
         </Link>
       </div>
     </header>

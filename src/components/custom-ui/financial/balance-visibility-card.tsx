@@ -65,7 +65,7 @@ export function BalanceVisibilityCard({
   }));
 
   return (
-    <section aria-labelledby="balance-heading" className="mt-7 py-2">
+    <section aria-labelledby="balance-heading" className="mt-6 py-2">
       <p
         className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground"
         id="balance-heading"
