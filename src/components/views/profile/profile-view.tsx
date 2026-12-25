@@ -32,7 +32,7 @@ export function ProfileView({
   whatsappConnection: WhatsAppConnection;
 }) {
   return (
-    <main className="mx-auto w-full max-w-5xl px-4 pb-24 pt-4 sm:px-7 lg:px-10 lg:pb-10 lg:pt-10">
+    <main className="mx-auto w-full max-w-7xl px-4 pb-24 pt-4 sm:px-7 lg:px-10 lg:pb-10 lg:pt-10">
       <header>
         <p className="text-sm text-muted-foreground">
           Manage your profile and preferences
@@ -59,11 +59,6 @@ export function ProfileView({
           timezone={profile?.timezone ?? "Asia/Jakarta"}
         />
       </section>
-
-      <WhatsAppConnectionCard
-        configured={whatsappConfigured}
-        connection={whatsappConnection}
-      />
 
       <section
         aria-labelledby="categories-heading"
@@ -147,6 +142,11 @@ export function ProfileView({
           />
         )}
       </section>
+
+      <WhatsAppConnectionCard
+        configured={whatsappConfigured}
+        connection={whatsappConnection}
+      />
 
       <section
         aria-labelledby="data-management-heading"
