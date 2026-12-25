@@ -62,7 +62,8 @@ Lengkapi environment variables yang diperlukan sebelum menjalankan aplikasi. Det
 
 | URL | Kegunaan |
 | --- | --- |
-| `http://localhost:3000` | Halaman aplikasi utama |
+| `http://localhost:3000` | Halaman aplikasi utama; tanpa sesi akan diarahkan ke landing page |
+| `http://localhost:3000/landing-page` | Landing page publik dan tombol pemasangan PWA |
 | `http://localhost:3000/login` | Halaman login |
 | `http://localhost:3000/api/health` | Health endpoint |
 

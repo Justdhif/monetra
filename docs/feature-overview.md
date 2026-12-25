@@ -2,6 +2,10 @@
 
 Monetra adalah aplikasi personal finance yang berfokus pada Balance First, cash flow clarity, dan data integrity.
 
+## Landing Page
+
+Halaman publik tersedia di `/landing-page` untuk menjelaskan fitur Monetra dan menawarkan pemasangan PWA. Route aplikasi yang dilindungi mengarahkan pengunjung tanpa sesi ke landing page; login tetap tersedia di `/login`.
+
 ## Core Features
 
 ### Dashboard

@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { auth } from "@/infrastructure/auth/better-auth";
 
 const neonAuthMiddleware = auth.middleware({
-  loginUrl: "/login",
+  loginUrl: "/landing-page",
 });
 
 export async function proxy(request: NextRequest) {
@@ -11,6 +11,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!api/auth|api/health|api/whatsapp/webhook|offline|icons|service-worker\\.js|manifest\\.webmanifest|_next/static|_next/image|favicon\\.ico).*)",
+    "/((?!api/auth|api/health|api/whatsapp/webhook|landing-page|login|offline|icons|service-worker\\.js|manifest\\.webmanifest|_next/static|_next/image|favicon\\.ico).*)",
   ],
 };

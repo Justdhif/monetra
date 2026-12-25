@@ -11,7 +11,7 @@ export async function requireCurrentUser() {
   }
 
   if (!data?.user) {
-    redirect("/login");
+    redirect("/landing-page");
   }
 
   return data.user;

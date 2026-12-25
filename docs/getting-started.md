@@ -59,7 +59,7 @@ Tinjau SQL yang dihasilkan di folder `drizzle/` sebelum migration diterapkan. Ja
 npm run dev
 ```
 
-Buka `http://localhost:3000`. Route yang dilindungi akan mengarah ke `http://localhost:3000/login` bila sesi belum ada.
+Buka `http://localhost:3000`. Tanpa sesi, route aplikasi yang dilindungi akan mengarah ke `http://localhost:3000/landing-page`. Halaman login tersedia di `http://localhost:3000/login`.
 
 ## Available Commands
 

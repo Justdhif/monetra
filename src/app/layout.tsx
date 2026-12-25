@@ -25,7 +25,7 @@ export const metadata: Metadata = {
     default: "Monetra",
     template: "%s | Monetra",
   },
-  description: "A calm personal finance workspace.",
+  description: "Kelola saldo, transaksi, dan arus kas pribadi dengan Monetra.",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [

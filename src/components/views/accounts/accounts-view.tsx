@@ -25,6 +25,7 @@ import { AccountTypeIcon } from "@/components/custom-ui/financial/account-type-i
 import { MobilePageHeaderPortal } from "@/components/custom-ui/app-shell/mobile-page-header-portal";
 import { FinanceActionForm } from "@/components/custom-ui/feedback/finance-action-form";
 import { FinanceEmptyState } from "@/components/custom-ui/feedback/finance-empty-state";
+import { LoadingSpinner } from "@/components/custom-ui/feedback/loading-spinner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -352,9 +353,7 @@ function AccountDetailLoadingOrError({
         className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-5 text-center"
       >
         {loading ? (
-          <p className="text-sm text-muted-foreground" role="status">
-            Loading account details
-          </p>
+          <LoadingSpinner label="Loading account details" />
         ) : (
           <>
             <p className="text-sm text-destructive" role="alert">

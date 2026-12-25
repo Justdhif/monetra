@@ -3,9 +3,9 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "Monetra — Personal Finance",
+    name: "Monetra — Keuangan Pribadi",
     short_name: "Monetra",
-    description: "A calm personal finance workspace.",
+    description: "Catat transaksi, pahami saldo, dan ikuti arus kas pribadi.",
     start_url: "/",
     scope: "/",
     display: "standalone",
